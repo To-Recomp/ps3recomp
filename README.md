@@ -55,7 +55,7 @@ What a translated program links against: guest memory, the lv2 kernel, the libra
 talks to it through `include/ps3rt/abi.hpp` (`ps3rt_call_indirect`, `ps3rt_syscall`, `ps3rt_register_hle`...).
 
 ```
-ps3-run <PS3_GAME dir> [--bdvd <dir>] [--user-dir <dir>] [--headless] [--null-gpu] [--log-hle] [--trace-syscalls] [--stats] [--exit-after <s>]
+ps3-run <PS3_GAME dir> [--bdvd <dir>] [--user-dir <dir>] [--headless] [--gpu rsx|null] [--null-gpu] [--screenshot <s> <file.png>] [--log-hle] [--trace-syscalls] [--stats] [--exit-after <s>]
 ```
 
 `ps3-run` is linked with the program `ps3-gen` produced (`-DPS3RT_GAME_LIB=<library defining ps3gen_modules>`, or a generated project that links the
@@ -90,7 +90,7 @@ count, sleep queue id) in guest memory consistent.
 `_sys_lwmutex_*`/`_sys_lwcond_*` raw kernel calls, `sys_ppu_thread_stop/restart`...); every imported library function without an implementation
 (the trap entry names library, NID, name when known, arguments and caller); `cellSpurs*`/`cellSpursJq*` (SPU agent), `cellSync` barrier/rwm/lfqueue,
 `cellPngDec`/`cellJpgDec`/`cellDmux`/`cellVdec`/`cellAdec`, `cellHttp`/`cellSsl`, `sys_prx_exitspawn_with_level`, `sys_game_process_exitspawn*`, the RSX
-(`Gpu` interface: `AbortingGpu` by default). Without `--null-gpu` the first `cellGcmInit` ends the run with `Gpu::attach: no RSX implementation is linked`.
+features listed under "Fails loudly" in the RSX section. `--gpu null` (or `--null-gpu`) replaces the RSX by the bring-up GPU that only executes semaphores and flips.
 
 **Libraries implemented** (HLE by NID; the NID of a name is `ps3rt::nid_of`): `sysPrxForUser` (lwmutex, lwcond, TLS, thread create/exit/once/atexit,
 process exit, prx load/start/stop, forwarding of the syscall wrappers), `cellSysutil` (callbacks and `cellSysutilCheckCallback`, system parameters,
@@ -110,3 +110,44 @@ save data layout and round trip, cellGcm command buffer and flips with the bring
 
 **Not verified** (no game window, no real program yet): SDL front end behaviour (compiled, not run with a display), the exact layout of the structures
 for libraries not exercised by a test (they follow the public SDK headers), behaviour against the real game binaries.
+
+## RSX (`runtime/rsx/`, library `ps3rt_rsx`)
+
+`RsxGpu` implements the `Gpu` interface: a GPU thread consumes the FIFO in guest memory (`put`/`get` in the control register, old/new jumps, call/return,
+non-increment methods), executes the NV406E/NV4097/NV0039/NV3062/NV309E/NV308A/NV3089 methods, and renders with OpenGL 4.3 core. A second thread
+paces a 60 Hz vblank; the flip command (method 0xFEAC from `cellGcmSetFlip*`) waits for the next vblank, presents the display buffer, and reports the flip
+to the HLE. `ps3-run` uses it by default (`--gpu rsx`); a window gets the GL context from SDL, `--headless` uses a hidden window or, on Linux, a
+surfaceless EGL context. No GL header or loader library is needed: functions are fetched through `SDL_GL_GetProcAddress` / `eglGetProcAddress`.
+
+`ps3-run <game> --screenshot <seconds> <file.png>` writes the display buffer of the first flip after that time as a PNG (uncompressed deflate, no zlib) and continues.
+
+**Implemented**
+- Surfaces: 1..4 colour targets (A8R8G8B8, X8R8G8B8, R5G6B5, F16/F32 x4, B8, G8B8, X32F, ...), Z16 / Z24S8, pitch and swizzled
+  layouts, location local/main, clips, scissor, MRT masks. Surfaces live in GL textures; they are written back to guest memory lazily (before a transfer, a texture upload of an
+  overlapping range, or a flip of memory that no surface owns) and re-uploaded after a transfer into them.
+- Vertex programs (NV40 microcode, 512 instructions) and fragment programs (fp32/fp16, condition codes, KIL, TEX/TXP/TXD/TXB/TXL, IFE/LOOP/REP, derivatives, texture
+  remap masks) are translated to GLSL 430 and cached by content. VP branches BRI/BRB are supported.
+- Textures: swizzled, linear, DXT1/3/5, all uncompressed integer and float formats, remap, sRGB, wrap modes, border/clamp modes, filters, LOD bias/clamp, cube maps,
+  mip chains, depth formats, unnormalised coordinates. Vertex textures.
+- Vertex arrays (all 7 types, CMP, any stride, location local/main), inline arrays, immediate mode (`SET_VERTEX_DATA*`), indexed draws (16/32 bit), primitive restart,
+  all primitives (quads and quad strips are split into triangles), blending (separate equations/factors, blend colour), colour logic op, depth/stencil (two-sided),
+  alpha test, polygon offset, face culling, clip planes, depth clamp, colour masks, clear (with write masks and scissor), semaphores, `GET_REPORT` / zcull reports.
+- Transfers: NV0039 (buffer-to-buffer), NV3089 (scaled/converted image blit with swizzle), NV308A (inline image upload).
+
+**Fails loudly** (log + `abort()`, with the method, value or opcode named): unsupported surface or texture formats, VP CAL/RET/PSH/POP/BRA, unknown FP/VP opcodes, bad guest addresses,
+unknown primitive types, invalid FIFO words (reported and skipped), method numbers outside the NV tables. Known methods with a non-default value that are accepted but not
+emulated are logged once: multisampled surfaces (rendered with one sample), surface clip origin and window offset (not applied), depth bounds, polygon stipple, signed blend
+equations and convolution texture filters (nearest neighbours rendered), different front/back polygon modes, every method listed in the name table that has no implementation. Tiling and zcull regions are accepted and ignored.
+Occlusion queries return "visible"; zcull statistics return 0.
+
+**Design notes.** Vertex data are converted on the CPU to float4 per draw. The texture cache validates a checksum (full up to 64 KiB, 8192 strided samples above) once per frame
+and after each GPU transfer, because the memory model has no write hook: a CPU write to a texture between two draws of the same frame is not seen. The 1:1 mapping of row 0
+to the guest top row means the VP epilogue applies the viewport transform and no surface is flipped on upload/download. RSX CW maps to GL_CCW (the image is mirrored on the host).
+
+**Tests** (`ctest -R rsx`): `rsx_fifo` (decoder), `rsx_formats` (hand-computed pixel/vertex/texture decoding, Morton layout, DXT, half floats), `rsx_program` (microcode
+assembler -> GLSL structure), `rsx_ops` (71 shader operations executed on the GPU and compared with values computed by hand), `rsx_textures`, `rsx_gl` (clear, triangle,
+blend, depth, indexed, immediate, render-to-texture, write-back, semaphores, flip) and `rsx_sdl_present` (window orientation). The GL tests need an OpenGL 4.3 context
+(SDL window or EGL): they exit with code 77 (CTest "skipped") when none can be created. Inputs are hand-built command streams and hand-written microcode words.
+
+**Not verified**: the Windows/MSVC build, the SDL window path on a real display (only a hidden window), accuracy against hardware (fog constants, EXP/LOG, DP3 precision,
+front-face mapping are derived from the documented behaviour), behaviour on the game's real command streams (the run stops earlier, see the status above).

@@ -34,6 +34,7 @@ Runtime* Runtime::try_get() { return g_runtime; }
 Runtime::Runtime(const Config& c) : cfg(c), kernel(mem), hle(mem, dispatch), gpu(new AbortingGpu) {
   g_runtime = this;
   libs.reset(new Libs());
+  for (int i = 1; i < 7; ++i) libs->pad.pad[i].connected = false;  // one pad in port 0
 }
 
 Runtime::~Runtime() {
@@ -263,6 +264,25 @@ int Runtime::run_main(const std::vector<std::string>& argv) {
   return static_cast<int>(code);
 }
 
+std::string Runtime::report(size_t top) {
+  std::string out = format("syscalls issued: %llu, guest threads alive: %zu\n", static_cast<unsigned long long>(syscalls_.load()),
+                           kernel.thread_count());
+  const auto stats = hle.call_stats();
+  out += format("library functions called: %zu distinct\n", stats.size());
+  size_t n = 0;
+  for (const HleEntry* e : stats) {
+    if (n++ >= top) break;
+    out += format("  %8llu  %s::%s  (NID 0x%08x)%s\n", static_cast<unsigned long long>(e->calls.load()), e->library.c_str(),
+                  e->name.empty() ? "?" : e->name.c_str(), e->nid, e->abort_reason.empty() ? "" : "  [aborts]");
+  }
+  const auto un = hle.unresolved();
+  out += format("imports with no implementation: %zu\n", un.size());
+  for (const HleEntry* e : un)
+    out += format("  %s::%s (NID 0x%08x)%s\n", e->library.c_str(), e->name.empty() ? "?" : e->name.c_str(), e->nid,
+                  e->calls.load() ? "  CALLED" : "");
+  return out;
+}
+
 void Runtime::exit_process(int status) {
   kernel.request_shutdown();
   if (exit_handler_) {
@@ -289,6 +309,7 @@ void ps3rt_call_indirect(PPCContext& ctx, uint8_t* base, uint32_t ea) {
   if (ea >= Hle::kEntryBase && ea < Hle::kEntryBase + Hle::kEntrySize) {
     HleEntry* e = R.hle.by_entry(ea);
     ctx.user[3] = reinterpret_cast<u64>(e);
+    if (e) e->calls.fetch_add(1, std::memory_order_relaxed);
     if (R.cfg.log_hle && e)
       log(LogLevel::Info, "[hle] %s::%s(0x%llx, 0x%llx, 0x%llx, 0x%llx) lr=0x%llx", e->library.c_str(),
           e->name.empty() ? "?" : e->name.c_str(), static_cast<unsigned long long>(ctx.r[3].u64),

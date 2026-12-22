@@ -106,6 +106,9 @@ class Runtime {
   // sys_tty_write / console_write output, one call per write (default: stderr).
   std::function<void(const std::string&)> tty_sink;
 
+  // Text report: syscalls issued, HLE functions called most (library, name, NID, calls), imports nobody implements.
+  std::string report(size_t top = 40);
+
   std::string game_title_id() const { return title_id_; }
   void set_title_id(const std::string& t) { title_id_ = t; }
   u64 syscall_count() const { return syscalls_.load(); }

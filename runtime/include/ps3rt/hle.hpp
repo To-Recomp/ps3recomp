@@ -1,5 +1,6 @@
 // HLE registry: host implementations of library functions, registered by NID, and the guest-visible descriptors they get.
 #pragma once
+#include <atomic>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -70,6 +71,7 @@ struct HleEntry {
   bool is_variable = false;
   u32 var_ea = 0;
   void* aux = nullptr;  // implementation data (e.g. the syscall a wrapper forwards to)
+  std::atomic<u64> calls{0};
 };
 
 class Hle {
@@ -103,7 +105,9 @@ class Hle {
   void load_names(const std::string& path);  // one function name per line (config/nids.txt); adds names for log output
   void add_name(const std::string& name);
   size_t registered_count() const;
-  std::vector<const HleEntry*> unresolved() const;  // trap entries created for imports nobody implements
+  std::vector<const HleEntry*> unresolved() const;
+  // Every entry that was called at least once, most called first.
+  std::vector<const HleEntry*> call_stats() const;  // trap entries created for imports nobody implements
 
  private:
   HleEntry* make_entry(const std::string& library, u32 nid);

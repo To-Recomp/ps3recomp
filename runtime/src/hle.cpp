@@ -1,5 +1,6 @@
 #include "ps3rt/hle.hpp"
 
+#include <algorithm>
 #include <fstream>
 
 #include "ps3rt/host.hpp"
@@ -176,6 +177,15 @@ void Hle::load_names(const std::string& path) {
 size_t Hle::registered_count() const {
   std::lock_guard<std::mutex> lk(m_);
   return by_nid_.size();
+}
+
+std::vector<const HleEntry*> Hle::call_stats() const {
+  std::lock_guard<std::mutex> lk(m_);
+  std::vector<const HleEntry*> v;
+  for (auto& kv : by_nid_)
+    if (kv.second->calls.load() != 0) v.push_back(kv.second.get());
+  std::sort(v.begin(), v.end(), [](const HleEntry* a, const HleEntry* b) { return a->calls.load() > b->calls.load(); });
+  return v;
 }
 
 std::vector<const HleEntry*> Hle::unresolved() const {

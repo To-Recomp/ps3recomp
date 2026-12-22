@@ -6,6 +6,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <future>
 #include <map>
@@ -725,8 +726,21 @@ void RsxGpu::Impl::nv308a_color(u32 m, u32 v) {
 
 // ================================================================ method dispatch
 
+// PS3RT_RSX_TRACE=<n>: print the first n executed methods (name, value) to stderr; a debugging aid for guests that misbehave.
+static long trace_budget() {
+  static const long n = [] {
+    const char* e = std::getenv("PS3RT_RSX_TRACE");
+    return e ? std::atol(e) : 0L;
+  }();
+  return n;
+}
+
 void RsxGpu::Impl::method(u32 m, u32 v) {
   if (m >= 0x10000) return;
+  if (trace_budget() > 0 && m != NV4097_SET_TRANSFORM_PROGRAM && (m < NV4097_SET_TRANSFORM_PROGRAM || m >= NV4097_SET_TRANSFORM_PROGRAM + 0x80)) {
+    static std::atomic<long> traced{0};
+    if (traced++ < trace_budget()) std::fprintf(stderr, "[rsx trace] %04X %s = 0x%08X\n", m, method_name(m) ? method_name(m) : "?", v);
+  }
   // ---- ranged methods that are not plain registers ----
   if (m >= NV4097_SET_TRANSFORM_PROGRAM && m < NV4097_SET_TRANSFORM_PROGRAM + 0x80) {
     if (vp_cursor < kVertexProgramMax * 4) {
@@ -1030,6 +1044,8 @@ void RsxGpu::shutdown() {
   d.stop = true;
   d.clock_cv.notify_all();
   d.vb_cv.notify_all();
+  log_info("[rsx] shutdown: %llu draw calls, %llu frames presented, FIFO put=0x%X get=0x%X ref=0x%X", static_cast<unsigned long long>(draw_calls()),
+           static_cast<unsigned long long>(frames_presented()), d.mem->r32(d.at.ctrl_ea), d.mem->r32(d.at.ctrl_ea + 4), d.mem->r32(d.at.ctrl_ea + 8));
   if (d.gpu_thread.joinable()) d.gpu_thread.join();
   if (d.clock_thread.joinable()) d.clock_thread.join();
   if (d.vblank_thread.joinable()) d.vblank_thread.join();

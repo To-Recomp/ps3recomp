@@ -25,6 +25,10 @@ const char* method_name(u32 method);
 
 inline u32 dma_location(u32 dma_ctx) { return dma_ctx & 1u; }  // 0xFEED0000 local, 0xFEED0001 main
 
+// Power-on values of the registers that libgcm programs in cellGcmInit (the HLE does not replay those commands): without them a
+// guest that never sets e.g. the depth function or the DMA contexts would see zeros.
+void reset_registers(RegFile& rf);
+
 struct SurfaceTarget {
   u32 location = 0, offset = 0, pitch = 0;
 };

@@ -151,7 +151,8 @@ struct FpGen {
         default:
           if (attr >= 4 && attr <= 13) {
             e = "v_tex" + std::to_string(attr - 4);
-            if ((in.w[3] >> 31) & 1) e = "(" + e + " * gl_FragCoord.w)";
+            if ((st.texcoord_ctrl >> (attr - 4)) & 1) e = "vec4(gl_PointCoord, 1.0, 0.0)";  // point sprite texture coordinates
+            else if ((in.w[3] >> 31) & 1) e = "(" + e + " * gl_FragCoord.w)";
             tex_in_used |= 1u << (attr - 4);
           } else {
             err = "fragment program reads unknown input register " + std::to_string(attr);

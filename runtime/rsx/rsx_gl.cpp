@@ -916,6 +916,7 @@ bool GlBackend::draw(const RegFile& rf, const DrawBatch& b, u32 vp_generation, s
   for (u32 i = 0; i < 4; ++i)
     if (sc.color_mask & (1u << i)) fst.mrt_count = i + 1;
   fst.flat_shading = rf.get(NV4097_SET_SHADE_MODE) == 0x1D00;
+  if ((rf.get(NV4097_SET_POINT_SPRITE_CONTROL) & 1) && b.prim == 1) fst.texcoord_ctrl = (rf.get(NV4097_SET_POINT_SPRITE_CONTROL) >> 8) & 0x3FF;
   const u32 out_mask = rf.get(NV4097_SET_VERTEX_ATTRIB_OUTPUT_MASK);
   const bool two = (rf.get(NV4097_SET_TWO_SIDE_LIGHT_EN) & 1) != 0;
   fst.two_sided_diffuse = two && (out_mask & 4);
@@ -935,6 +936,7 @@ bool GlBackend::draw(const RegFile& rf, const DrawBatch& b, u32 vp_generation, s
   for (u32 i = 0; i < 16; ++i) fkey = mix64(fkey, fst.tex_dim[i]);
   fkey = mix64(fkey, fst.ctrl);
   fkey = mix64(fkey, fst.tex_unnormalised);
+  fkey = mix64(fkey, fst.texcoord_ctrl);
   fkey = mix64(fkey, fst.mrt_count | (fst.flat_shading << 4) | (fst.two_sided_diffuse << 5) | (fst.two_sided_specular << 6));
   auto fit = d.fs_cache.find(fkey);
   if (fit == d.fs_cache.end()) {

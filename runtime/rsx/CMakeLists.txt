@@ -11,6 +11,7 @@ ps3_warnings(ps3rt_rsx)
 # Tests (tests/rsx_*.cpp). The GL tests need a context: they return 77 (CTest skip) and say why when none can be created.
 if(NOT DEFINED BUILD_TESTING OR BUILD_TESTING)
   file(GLOB PS3RT_RSX_TESTS CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/tests/rsx_*.cpp)
+  list(FILTER PS3RT_RSX_TESTS EXCLUDE REGEX "rsx_sdl_present\\.cpp$")
   foreach(t ${PS3RT_RSX_TESTS})
     get_filename_component(tname ${t} NAME_WE)
     add_executable(test_${tname} ${t})
@@ -21,3 +22,4 @@ if(NOT DEFINED BUILD_TESTING OR BUILD_TESTING)
     set_tests_properties(${tname} PROPERTIES SKIP_RETURN_CODE 77)
   endforeach()
 endif()
+# The window presenter test needs the SDL front end library (ps3rt_sdl is defined after this directory: see runtime/CMakeLists.txt).

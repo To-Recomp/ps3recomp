@@ -59,7 +59,7 @@ struct FpTranslateState {
   bool flat_shading = false;
   bool two_sided_diffuse = false;   // two sided lighting is on and the vertex program writes the back diffuse colour
   bool two_sided_specular = false;  // ... and the back specular colour
-  u32 texcoord_ctrl = 0;        // NV4097_SET_POINT_SPRITE_CONTROL / texcoord 2D mask bits as the guest set them (low 10 bits: point sprite)
+  u32 texcoord_ctrl = 0;        // bit k: texture coordinate k is replaced by the point sprite coordinate (NV4097_SET_POINT_SPRITE_CONTROL)
 };
 struct FpTranslation {
   std::string glsl;

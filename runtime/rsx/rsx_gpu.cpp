@@ -46,7 +46,10 @@ struct RsxGpu::Impl : FifoMemory, FifoSink, GuestMem {
   std::unique_ptr<RegFile> rf{new RegFile};
   std::atomic<bool> stop{false}, ready{false}, attached{false};
   std::string init_error;
-  std::thread gpu_thread, clock_thread;
+  std::thread gpu_thread, clock_thread, vblank_thread;
+  std::mutex vb_m;
+  std::condition_variable vb_cv;
+  u64 vb_pending = 0;
   std::atomic<u32> io_ea[kIoPages];
   FifoParser parser{*this, *this};
 
@@ -86,6 +89,7 @@ struct RsxGpu::Impl : FifoMemory, FifoSink, GuestMem {
   std::vector<u8> scratch;
 
   Impl() {
+    reset_registers(*rf);
     for (auto& e : io_ea) e = kUnmapped;
     for (auto& s : imm) { s[0] = s[1] = s[2] = 0; s[3] = 1; }
   }
@@ -223,6 +227,7 @@ struct RsxGpu::Impl : FifoMemory, FifoSink, GuestMem {
 
   void gpu_main();
   void clock_main();
+  void vblank_main();
 };
 
 // ================================================================ vertex registers
@@ -490,7 +495,7 @@ void RsxGpu::Impl::get_report(u32 arg) {
     default:
       log(LogLevel::Error, "[rsx] GET_REPORT with unknown report type %u (0x%08X)", type, arg);
   }
-  mem->w64(ea, monotonic_us() * 1000);  // timestamp in ns
+  mem->w64(ea, system_time_us() * 1000);  // timestamp in ns
   mem->w32(ea + 8, value);
   mem->w32(ea + 12, 0);
 }
@@ -826,7 +831,7 @@ void RsxGpu::Impl::method(u32 m, u32 v) {
     case NV4097_SET_FRONT_POLYGON_MODE: case NV4097_SET_BACK_POLYGON_MODE: case NV4097_SET_CULL_FACE: case NV4097_SET_FRONT_FACE: case NV4097_SET_CULL_FACE_ENABLE:
     case NV4097_SET_SHADER_CONTROL: case NV4097_SET_ZMIN_MAX_CONTROL: case NV4097_SET_SHADER_WINDOW: case NV4097_SET_ZSTENCIL_CLEAR_VALUE:
     case NV4097_SET_COLOR_CLEAR_VALUE: case NV4097_SET_CLEAR_RECT_HORIZONTAL: case NV4097_SET_CLEAR_RECT_VERTICAL: case NV4097_SET_RESTART_INDEX_ENABLE:
-    case NV4097_SET_RESTART_INDEX: case NV4097_SET_POINT_SIZE: case NV4097_SET_VERTEX_ATTRIB_INPUT_MASK: case NV4097_SET_VERTEX_ATTRIB_OUTPUT_MASK:
+    case NV4097_SET_RESTART_INDEX: case NV4097_SET_POINT_SIZE: case NV4097_SET_POINT_SPRITE_CONTROL: case NV4097_SET_VERTEX_ATTRIB_INPUT_MASK: case NV4097_SET_VERTEX_ATTRIB_OUTPUT_MASK:
     case NV4097_SET_TRANSFORM_BRANCH_BITS: case NV4097_SET_CLIP_MIN: case NV4097_SET_CLIP_MAX:
     // ---- transfer engine setup registers (read when the transfer is triggered) ----
     case NV0039_SET_CONTEXT_DMA_BUFFER_IN: case NV0039_SET_CONTEXT_DMA_BUFFER_OUT: case NV0039_OFFSET_IN: case NV0039_OFFSET_OUT: case NV0039_PITCH_IN:
@@ -860,11 +865,11 @@ void RsxGpu::Impl::method(u32 m, u32 v) {
     case NV4097_SET_TEXTURE_CONTROL2: case NV4097_SET_TEX_COORD_CONTROL:
       return;
     // ---- implemented partially: the default value is harmless, anything else is reported ----
-    case NV4097_SET_LINE_WIDTH: case NV4097_SET_RENDER_ENABLE: case NV4097_SET_POINT_PARAMS_ENABLE: case NV4097_SET_POINT_SPRITE_CONTROL:
+    case NV4097_SET_LINE_WIDTH: case NV4097_SET_RENDER_ENABLE: case NV4097_SET_POINT_PARAMS_ENABLE:
     case NV4097_SET_POLYGON_STIPPLE: case NV4097_SET_LINE_STIPPLE: case NV4097_SET_CLIP_ID_TEST_ENABLE: case NV4097_SET_DEPTH_BOUNDS_TEST_ENABLE:
     case NV4097_SET_DEPTH_BOUNDS_MIN: case NV4097_SET_DEPTH_BOUNDS_MAX: case NV4097_SET_WINDOW_CLIP_TYPE: case NV4097_SET_WINDOW_CLIP_HORIZONTAL:
     case NV4097_SET_WINDOW_CLIP_VERTICAL: case NV4097_SET_CYLINDRICAL_WRAP: case NV4097_SET_CYLINDRICAL_WRAP1: case NV4097_SET_BLEND_COLOR2:
-      if (v && !((m == NV4097_SET_RENDER_ENABLE) && (v >> 24) == 1)) note_unimpl(m, v);
+      if (m == NV4097_SET_LINE_WIDTH ? v != 8 : m == NV4097_SET_RENDER_ENABLE ? (v >> 24) != 1 && v != 0 : v != 0) note_unimpl(m, v);
       return;
     // ---- command stream driver methods ----
     case GCM_SET_DRIVER_OBJECT: case GCM_SET_USER_COMMAND: return;
@@ -942,8 +947,25 @@ void RsxGpu::Impl::clock_main() {
       ++tick;
     }
     clock_cv.notify_all();
-    gpu_report_vblank();
+    {
+      std::lock_guard<std::mutex> lk(vb_m);
+      ++vb_pending;
+    }
+    vb_cv.notify_one();
     if (clock::now() - next > std::chrono::milliseconds(200)) next = clock::now();
+  }
+}
+
+// The guest's vblank handler runs here: a slow handler delays only itself, never the 60 Hz clock the flips wait on.
+void RsxGpu::Impl::vblank_main() {
+  for (;;) {
+    {
+      std::unique_lock<std::mutex> lk(vb_m);
+      vb_cv.wait(lk, [&] { return vb_pending != 0 || stop.load(); });
+      if (stop) return;
+      vb_pending = 0;  // missed blanks while the handler ran are coalesced
+    }
+    gpu_report_vblank();
   }
 }
 
@@ -964,6 +986,7 @@ void RsxGpu::attach(Memory& mem, const GpuAttach& a) {
     d.gpu_thread.join();
     fatal("RSX: %s (host: %s)", d.init_error.c_str(), d.host->name());
   }
+  d.vblank_thread = std::thread([&d] { d.vblank_main(); });
   d.clock_thread = std::thread([&d] { d.clock_main(); });
   log(LogLevel::Info, "[rsx] started on %s", d.host->name());
 }
@@ -1006,8 +1029,10 @@ void RsxGpu::shutdown() {
   }
   d.stop = true;
   d.clock_cv.notify_all();
+  d.vb_cv.notify_all();
   if (d.gpu_thread.joinable()) d.gpu_thread.join();
   if (d.clock_thread.joinable()) d.clock_thread.join();
+  if (d.vblank_thread.joinable()) d.vblank_thread.join();
 }
 
 bool RsxGpu::wait_idle(unsigned timeout_ms) {

@@ -873,14 +873,14 @@ asm: vadduwm 11, 3, 4
 asm: vsubuwm 12, 5, 6
 asm: vadduhm 13, 7, 8
 words: 11411000 11632080 11853480 11a74040
-post: veq8(V(10), (const uint8_t[16]){0xFF,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14}) && veq32(V(11), 0, 3, 4, 0x80000000u) && veq32(V(12), 0xFFFFFFFFu, 0, 7, 0x7FFFFFFFu)
-post: veq16(V(13), (const uint16_t[8]){0,2,3,4,5,6,7,8})
+post: veq8(V(10), U8(0xFF,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14)) && veq32(V(11), 0, 3, 4, 0x80000000u) && veq32(V(12), 0xFFFFFFFFu, 0, 7, 0x7FFFFFFFu)
+post: veq16(V(13), U16(0,2,3,4,5,6,7,8))
 
 case vadd_saturating_unsigned
 pre: { const uint8_t a[16] = {0xFF,0x80,0x7F,0,0,0,0,0,0,0,0,0,0,0,0,0}; const uint8_t b[16] = {1,0x80,1,0,0,0,0,0,0,0,0,0,0,0,0,0}; vset8(V(1), a); vset8(V(2), b); }
 asm: vaddubs 3, 1, 2
 words: 10611200
-post: veq8(V(3), (const uint8_t[16]){0xFF,0xFF,0x80,0,0,0,0,0,0,0,0,0,0,0,0,0}) && (ctx.vscr & 1) == 1
+post: veq8(V(3), U8(0xFF,0xFF,0x80,0,0,0,0,0,0,0,0,0,0,0,0,0)) && (ctx.vscr & 1) == 1
 
 case vadd_no_saturation_leaves_sat_clear
 pre: vset32(V(1), 1, 2, 3, 4); vset32(V(2), 1, 1, 1, 1);
@@ -893,19 +893,19 @@ pre: { const uint8_t a[16] = {0x7F,0x80,1,0xFF,0,0,0,0,0,0,0,0,0,0,0,0}; const u
 asm: vaddsbs 3, 1, 2
 asm: vaddsws 6, 4, 5
 words: 10611300 10c42b80
-post: veq8(V(3), (const uint8_t[16]){0x7F,0x80,2,0xFE,0,0,0,0,0,0,0,0,0,0,0,0}) && veq32(V(6), 0x7FFFFFFFu, 0x80000000u, 3, 5) && (ctx.vscr & 1) == 1
+post: veq8(V(3), U8(0x7F,0x80,2,0xFE,0,0,0,0,0,0,0,0,0,0,0,0)) && veq32(V(6), 0x7FFFFFFFu, 0x80000000u, 3, 5) && (ctx.vscr & 1) == 1
 
 case vsub_saturating
 pre: { const uint16_t a[8] = {3,0,0xFFFF,100,0,0,0,0}; const uint16_t b[8] = {5,1,1,1,0,0,0,0}; vset16(V(1), a); vset16(V(2), b); }
 asm: vsubuhs 3, 1, 2
 words: 10611640
-post: veq16(V(3), (const uint16_t[8]){0,0,0xFFFE,99,0,0,0,0}) && (ctx.vscr & 1) == 1
+post: veq16(V(3), U16(0,0,0xFFFE,99,0,0,0,0)) && (ctx.vscr & 1) == 1
 
 case vsubsbs_saturates_negative
 pre: { const uint8_t a[16] = {0x80,0x7F,5,0,0,0,0,0,0,0,0,0,0,0,0,0}; const uint8_t b[16] = {1,0xFF,3,0,0,0,0,0,0,0,0,0,0,0,0,0}; vset8(V(1), a); vset8(V(2), b); }
 asm: vsubsbs 3, 1, 2
 words: 10611700
-post: veq8(V(3), (const uint8_t[16]){0x80,0x7F,2,0,0,0,0,0,0,0,0,0,0,0,0,0}) && (ctx.vscr & 1) == 1
+post: veq8(V(3), U8(0x80,0x7F,2,0,0,0,0,0,0,0,0,0,0,0,0,0)) && (ctx.vscr & 1) == 1
 
 case vaddcuw_vsubcuw
 pre: vset32(V(1), 0xFFFFFFFFu, 1, 0x80000000u, 0); vset32(V(2), 1, 1, 0x80000000u, 0); vset32(V(3), 5, 3, 0, 0xFFFFFFFFu); vset32(V(4), 3, 5, 0, 0);
@@ -923,7 +923,7 @@ asm: vminuw 8, 5, 6
 asm: vavguw 9, 5, 6
 asm: vavgsw 10, 5, 6
 words: 10611102 10811002 10e53382 11053282 11253482 11453582
-post: veq8(V(3), (const uint8_t[16]){2,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0}) && veq8(V(4), (const uint8_t[16]){0xFF,0xF9,0,0,0,0,0,0,0,0,0,0,0,0,0,0})
+post: veq8(V(3), U8(2,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0)) && veq8(V(4), U8(0xFF,0xF9,0,0,0,0,0,0,0,0,0,0,0,0,0,0))
 post: veq32(V(7), 1, 0xFFFFFFFFu, 4, 0xFFFFFFFFu) && veq32(V(8), 1, 2, 4, 7) && veq32(V(9), 2, 0x80000001u, 4, 0x80000003u) && veq32(V(10), 2, 1, 4, 3)
 
 case vector_logical
@@ -950,8 +950,8 @@ asm: vsrh 13, 7, 8
 asm: vrlb 14, 5, 6
 words: 10611084 10811184 11211284 11411384 11653104 11853304 11a74244 11c53004
 post: veq32(V(3), 3, 0x80000000u, 8, 0x0000000Fu) && veq32(V(4), 2, 0x80000000u, 0, 0) && veq32(V(9), 0x40000000u, 0, 0x08000000u, 0x0F000000u) && veq32(V(10), 0xC0000000u, 0, 0xF8000000u, 0xFF000000u)
-post: veq8(V(11), (const uint8_t[16]){0x02,0,0x02,0xF0,0,0,0,0,0,0,0,0,0,0,0,0}) && veq8(V(12), (const uint8_t[16]){0xC0,0xC0,0,0xFF,0,0,0,0,0,0,0,0,0,0,0,0}) && veq16(V(13), (const uint16_t[8]){0x0800,0x4000,0,0,0,0,0,0})
-post: veq8(V(14), (const uint8_t[16]){0x03,0x01,0x02,0xFF,0,0,0,0,0,0,0,0,0,0,0,0})
+post: veq8(V(11), U8(0x02,0,0x02,0xF0,0,0,0,0,0,0,0,0,0,0,0,0)) && veq8(V(12), U8(0xC0,0xC0,0,0xFF,0,0,0,0,0,0,0,0,0,0,0,0)) && veq16(V(13), U16(0x0800,0x4000,0,0,0,0,0,0))
+post: veq8(V(14), U8(0x03,0x01,0x02,0xFF,0,0,0,0,0,0,0,0,0,0,0,0))
 
 case vsl_vsr_whole_vector
 pre: vset32(V(1), 0x08000001u, 0, 0, 0x80000000u); vset32(V(2), 0, 0, 0, 4);
@@ -974,7 +974,7 @@ asm: vsldoi 4, 1, 2, 12
 asm: vperm 8, 5, 6, 7
 words: 1061112c 1081132c 110531eb
 post: veq32(V(3), 0xA1A1A1A1u, 0xA2A2A2A2u, 0xA3A3A3A3u, 0xB0B0B0B0u) && veq32(V(4), 0xA3A3A3A3u, 0xB0B0B0B0u, 0xB1B1B1B1u, 0xB2B2B2B2u)
-post: veq8(V(8), (const uint8_t[16]){0x1F,0x00,0x10,0x0F,0x1F,0x00,0,0,0,0,0,0,0,0,0,0})
+post: veq8(V(8), U8(0x1F,0x00,0x10,0x0F,0x1F,0x00,0,0,0,0,0,0,0,0,0,0))
 
 case vmerge
 pre: { uint8_t a[16], b[16]; for (int i = 0; i < 16; i++) { a[i] = i; b[i] = 0x10 + i; } vset8(V(1), a); vset8(V(2), b); } vset32(V(5), 0xA0, 0xA1, 0xA2, 0xA3); vset32(V(6), 0xB0, 0xB1, 0xB2, 0xB3);
@@ -985,16 +985,16 @@ asm: vmrglw 8, 5, 6
 asm: vmrghh 9, 1, 2
 asm: vmrglh 10, 1, 2
 words: 1061100c 1081110c 10e5308c 1105318c 1121104c 1141114c
-post: veq8(V(3), (const uint8_t[16]){0,0x10,1,0x11,2,0x12,3,0x13,4,0x14,5,0x15,6,0x16,7,0x17}) && veq8(V(4), (const uint8_t[16]){8,0x18,9,0x19,10,0x1A,11,0x1B,12,0x1C,13,0x1D,14,0x1E,15,0x1F})
-post: veq32(V(7), 0xA0, 0xB0, 0xA1, 0xB1) && veq32(V(8), 0xA2, 0xB2, 0xA3, 0xB3) && veq8(V(9), (const uint8_t[16]){0,1,0x10,0x11,2,3,0x12,0x13,4,5,0x14,0x15,6,7,0x16,0x17})
-post: veq8(V(10), (const uint8_t[16]){8,9,0x18,0x19,10,11,0x1A,0x1B,12,13,0x1C,0x1D,14,15,0x1E,0x1F})
+post: veq8(V(3), U8(0,0x10,1,0x11,2,0x12,3,0x13,4,0x14,5,0x15,6,0x16,7,0x17)) && veq8(V(4), U8(8,0x18,9,0x19,10,0x1A,11,0x1B,12,0x1C,13,0x1D,14,0x1E,15,0x1F))
+post: veq32(V(7), 0xA0, 0xB0, 0xA1, 0xB1) && veq32(V(8), 0xA2, 0xB2, 0xA3, 0xB3) && veq8(V(9), U8(0,1,0x10,0x11,2,3,0x12,0x13,4,5,0x14,0x15,6,7,0x16,0x17))
+post: veq8(V(10), U8(8,9,0x18,0x19,10,11,0x1A,0x1B,12,13,0x1C,0x1D,14,15,0x1E,0x1F))
 
 case vpack_modulo
 pre: { const uint16_t a[8] = {0x0102,0x0304,0x0506,0x0708,0x090A,0x0B0C,0x0D0E,0x0F10}; const uint16_t b[8] = {0x1112,0x1314,0x1516,0x1718,0x191A,0x1B1C,0x1D1E,0x1F20}; vset16(V(1), a); vset16(V(2), b); } vset32(V(5), 0x00010002u, 0x00030004u, 0x00050006u, 0x00070008u); vset32(V(6), 0x00090010u, 0x00110012u, 0x00130014u, 0x00150016u);
 asm: vpkuhum 3, 1, 2
 asm: vpkuwum 7, 5, 6
 words: 1061100e 10e5304e
-post: veq8(V(3), (const uint8_t[16]){0x02,0x04,0x06,0x08,0x0A,0x0C,0x0E,0x10,0x12,0x14,0x16,0x18,0x1A,0x1C,0x1E,0x20}) && veq16(V(7), (const uint16_t[8]){2,4,6,8,0x10,0x12,0x14,0x16})
+post: veq8(V(3), U8(0x02,0x04,0x06,0x08,0x0A,0x0C,0x0E,0x10,0x12,0x14,0x16,0x18,0x1A,0x1C,0x1E,0x20)) && veq16(V(7), U16(2,4,6,8,0x10,0x12,0x14,0x16))
 
 case vpack_saturating
 pre: { const uint16_t a[8] = {0x0100,0x00FF,0xFFFF,0x007F,0,0,0,0}; const uint16_t b[8] = {0xFF38,0x012C,0xFFFF,0x0000,0,0,0,0}; vset16(V(1), a); vset16(V(2), b); } vset32(V(5), 0x00010000u, 0xFFFFFFFFu, 0x7FFFu, 0x8000u); vset32(V(6), 0xFFFF8000u, 0, 0, 0);
@@ -1005,9 +1005,9 @@ asm: vpkuwus 8, 5, 6
 asm: vpkswss 9, 5, 6
 asm: vpkswus 10, 5, 6
 words: 1061108e 1081110e 10e1118e 110530ce 112531ce 1145314e
-post: veq8(V(3), (const uint8_t[16]){0xFF,0xFF,0xFF,0x7F,0,0,0,0,0xFF,0xFF,0xFF,0,0,0,0,0}) && veq8(V(4), (const uint8_t[16]){0xFF,0xFF,0,0x7F,0,0,0,0,0,0xFF,0,0,0,0,0,0})
-post: veq8(V(7), (const uint8_t[16]){0x7F,0x7F,0xFF,0x7F,0,0,0,0,0x80,0x7F,0xFF,0,0,0,0,0})
-post: veq16(V(8), (const uint16_t[8]){0xFFFF,0xFFFF,0x7FFF,0x8000,0xFFFF,0,0,0}) && veq16(V(9), (const uint16_t[8]){0x7FFF,0xFFFF,0x7FFF,0x7FFF,0x8000,0,0,0}) && veq16(V(10), (const uint16_t[8]){0xFFFF,0,0x7FFF,0x8000,0,0,0,0})
+post: veq8(V(3), U8(0xFF,0xFF,0xFF,0x7F,0,0,0,0,0xFF,0xFF,0xFF,0,0,0,0,0)) && veq8(V(4), U8(0xFF,0xFF,0,0x7F,0,0,0,0,0,0xFF,0,0,0,0,0,0))
+post: veq8(V(7), U8(0x7F,0x7F,0xFF,0x7F,0,0,0,0,0x80,0x7F,0xFF,0,0,0,0,0))
+post: veq16(V(8), U16(0xFFFF,0xFFFF,0x7FFF,0x8000,0xFFFF,0,0,0)) && veq16(V(9), U16(0x7FFF,0xFFFF,0x7FFF,0x7FFF,0x8000,0,0,0)) && veq16(V(10), U16(0xFFFF,0,0x7FFF,0x8000,0,0,0,0))
 
 case vpkpx_and_unpacks
 pre: vset32(V(1), 0x01FFFFFFu, 0x00080808u, 0x00000000u, 0x80F8F8F8u); vset32(V(2), 0, 0, 0, 0); { const uint8_t s[16] = {0x80,0x7F,1,0xFF,0,0,0,0,0x80,0x7F,1,0xFF,0,0,0,0}; vset8(V(3), s); } { const uint16_t p[8] = {0xFFFF,0x0421,0x8000,0,0x7FFF,0x1234,0,0}; vset16(V(4), p); } { const uint16_t h[8] = {0x8000,0x7FFF,1,0xFFFF,0x8000,0,0,0xFFFF}; vset16(V(5), h); }
@@ -1019,8 +1019,8 @@ asm: vupklsh 10, 5
 asm: vupkhpx 11, 4
 asm: vupklpx 12, 4
 words: 10c1130e 10e01a0e 11001a8e 11202a4e 11402ace 1160234e 118023ce
-post: veq16(V(6), (const uint16_t[8]){0xFFFF,0x0421,0,0x7FFF,0,0,0,0})
-post: veq16(V(7), (const uint16_t[8]){0xFF80,0x007F,1,0xFFFF,0,0,0,0}) && veq16(V(8), (const uint16_t[8]){0xFF80,0x007F,1,0xFFFF,0,0,0,0}) && veq32(V(9), 0xFFFF8000u, 0x7FFF, 1, 0xFFFFFFFFu) && veq32(V(10), 0xFFFF8000u, 0, 0, 0xFFFFFFFFu)
+post: veq16(V(6), U16(0xFFFF,0x0421,0,0x7FFF,0,0,0,0))
+post: veq16(V(7), U16(0xFF80,0x007F,1,0xFFFF,0,0,0,0)) && veq16(V(8), U16(0xFF80,0x007F,1,0xFFFF,0,0,0,0)) && veq32(V(9), 0xFFFF8000u, 0x7FFF, 1, 0xFFFFFFFFu) && veq32(V(10), 0xFFFF8000u, 0, 0, 0xFFFFFFFFu)
 post: veq32(V(11), 0xFF1F1F1Fu, 0x00010101u, 0xFF000000u, 0x00000000u) && veq32(V(12), 0x001F1F1Fu, 0x00041114u, 0x00000000u, 0x00000000u)
 
 case vsplat
@@ -1043,7 +1043,7 @@ asm: vmulosh 6, 2, 3
 asm: vmulesh 7, 2, 3
 asm: vmulouh 8, 2, 3
 words: 10810808 10a10a08 10c21948 10e21b48 11021848
-post: veq16(V(4), (const uint16_t[8]){1,9,25,49,81,121,169,225}) && veq16(V(5), (const uint16_t[8]){0,4,16,36,64,100,144,196}) && veq32(V(6), 0xFFFFFFF7u, 0, 0, 0) && veq32(V(7), 0xFFFFFFF8u, 0, 0, 0) && V(8).u32[3] == 3u * 0xFFFDu
+post: veq16(V(4), U16(1,9,25,49,81,121,169,225)) && veq16(V(5), U16(0,4,16,36,64,100,144,196)) && veq32(V(6), 0xFFFFFFF7u, 0, 0, 0) && veq32(V(7), 0xFFFFFFF8u, 0, 0, 0) && V(8).u32[3] == 3u * 0xFFFDu
 
 case vmsum_family
 pre: { uint8_t a[16], b[16]; for (int i = 0; i < 16; i++) { a[i] = i + 1; b[i] = 2; } vset8(V(1), a); vset8(V(2), b); } vset32(V(3), 10, 20, 30, 40); { const uint16_t h[8] = {1,2,3,4,5,6,7,8}; const uint16_t k[8] = {3,3,3,3,3,3,3,3}; vset16(V(4), h); vset16(V(5), k); } vset32(V(6), 0, 0, 0, 0); { const uint16_t h[8] = {0x7FFF,0x7FFF,0x7FFF,0x7FFF,0,0,0,0}; vset16(V(7), h); } vset32(V(8), 0x7FFFFFFFu, 0x7FFFFFFFu, 0, 0);
@@ -1060,7 +1060,7 @@ asm: vmhaddshs 4, 1, 2, 3
 asm: vmhraddshs 5, 1, 2, 3
 asm: vmladduhm 6, 1, 2, 3
 words: 108110e0 10a110e1 10c110e2
-post: veq16(V(4), (const uint16_t[8]){0x2001,0,0,0,0,0,0,0}) && veq16(V(5), (const uint16_t[8]){0x2001,1,0,0,0,0,0,0}) && veq16(V(6), (const uint16_t[8]){1,0x4000,0,0,0,0,0,0})
+post: veq16(V(4), U16(0x2001,0,0,0,0,0,0,0)) && veq16(V(5), U16(0x2001,1,0,0,0,0,0,0)) && veq16(V(6), U16(1,0x4000,0,0,0,0,0,0))
 
 case vsum_family
 pre: { uint8_t a[16]; for (int i = 0; i < 16; i++) a[i] = i + 1; vset8(V(1), a); } vset32(V(2), 1, 2, 3, 4); { const uint16_t h[8] = {1,2,3,4,5,6,7,8}; vset16(V(3), h); } vset32(V(4), 10, 20, 30, 40); vset32(V(5), 1, 2, 3, 4); vset32(V(6), 7, 10, 7, 20); vset32(V(7), 0, 0, 0, 100);
@@ -1105,7 +1105,7 @@ asm: vcmpgtsb 4, 1, 2
 asm: vcmpgtuw 7, 5, 6
 asm: vcmpgtsw 8, 5, 6
 words: 10611206 10811306 10e53286 11053386
-post: veq8(V(3), (const uint8_t[16]){0xFF,0,0xFF,0,0,0,0,0,0,0,0,0,0,0,0,0}) && veq8(V(4), (const uint8_t[16]){0,0xFF,0,0,0,0,0,0,0,0,0,0,0,0,0,0}) && veq32(V(7), ~0u, 0, ~0u, 0) && veq32(V(8), 0, ~0u, 0, 0)
+post: veq8(V(3), U8(0xFF,0,0xFF,0,0,0,0,0,0,0,0,0,0,0,0,0)) && veq8(V(4), U8(0,0xFF,0,0,0,0,0,0,0,0,0,0,0,0,0,0)) && veq32(V(7), ~0u, 0, ~0u, 0) && veq32(V(8), 0, ~0u, 0, 0)
 
 # ------------------------------------------------------------------ vectors: floating point
 case vfloat_arithmetic
@@ -1169,14 +1169,14 @@ pre: for (int i = 0; i < 16; i++) PPC_STORE_U8(0x2000 + i, i); R(4).u64 = 0x2005
 asm: lvx 1, 0, 4
 asm: stvx 1, 0, 5
 words: 7c2020ce 7c2029ce
-post: veq8(V(1), (const uint8_t[16]){0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15}) && M64(0x2010) == 0x0001020304050607ull && M64(0x2018) == 0x08090A0B0C0D0E0Full
+post: veq8(V(1), U8(0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15)) && M64(0x2010) == 0x0001020304050607ull && M64(0x2018) == 0x08090A0B0C0D0E0Full
 
 case lvlx_lvrx_cell_loads
 pre: for (int i = 0; i < 16; i++) PPC_STORE_U8(0x2000 + i, 0x10 + i); R(4).u64 = 0x2005;
 asm: lvlx 1, 0, 4
 asm: lvrx 2, 0, 4
 words: 7c20240e 7c40244e
-post: veq8(V(1), (const uint8_t[16]){0x15,0x16,0x17,0x18,0x19,0x1A,0x1B,0x1C,0x1D,0x1E,0x1F,0,0,0,0,0}) && veq8(V(2), (const uint8_t[16]){0,0,0,0,0,0,0,0,0,0,0,0x10,0x11,0x12,0x13,0x14})
+post: veq8(V(1), U8(0x15,0x16,0x17,0x18,0x19,0x1A,0x1B,0x1C,0x1D,0x1E,0x1F,0,0,0,0,0)) && veq8(V(2), U8(0,0,0,0,0,0,0,0,0,0,0,0x10,0x11,0x12,0x13,0x14))
 
 case lvlx_lvrx_unaligned_load_idiom
 pre: for (int i = 0; i < 32; i++) PPC_STORE_U8(0x2000 + i, 0x40 + i); R(4).u64 = 0x2005; R(5).u64 = 16;
@@ -1184,7 +1184,7 @@ asm: lvlx 1, 0, 4
 asm: lvrx 2, 5, 4
 asm: vor 3, 1, 2
 words: 7c20240e 7c45244e 10611484
-post: veq8(V(3), (const uint8_t[16]){0x45,0x46,0x47,0x48,0x49,0x4A,0x4B,0x4C,0x4D,0x4E,0x4F,0x50,0x51,0x52,0x53,0x54})
+post: veq8(V(3), U8(0x45,0x46,0x47,0x48,0x49,0x4A,0x4B,0x4C,0x4D,0x4E,0x4F,0x50,0x51,0x52,0x53,0x54))
 
 case stvlx_stvrx_unaligned_store_idiom
 pre: { uint8_t a[16]; for (int i = 0; i < 16; i++) a[i] = 0xA0 + i; vset8(V(1), a); } R(4).u64 = 0x2005; R(5).u64 = 16;
@@ -1198,7 +1198,7 @@ pre: R(4).u64 = 0x2005;
 asm: lvsl 1, 0, 4
 asm: lvsr 2, 0, 4
 words: 7c20200c 7c40204c
-post: veq8(V(1), (const uint8_t[16]){5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20}) && veq8(V(2), (const uint8_t[16]){11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26})
+post: veq8(V(1), U8(5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20)) && veq8(V(2), U8(11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26))
 
 case vector_element_loads_and_stores
 pre: for (int i = 0; i < 16; i++) PPC_STORE_U8(0x2000 + i, 0x30 + i); R(4).u64 = 0x2003; R(5).u64 = 0x2006; R(6).u64 = 0x2008; vset32(V(1), 0x11223344u, 0x55667788u, 0x99AABBCCu, 0xDDEEFF00u); R(7).u64 = 0x2043; R(8).u64 = 0x2046; R(9).u64 = 0x2048;

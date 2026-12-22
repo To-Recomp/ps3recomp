@@ -11,6 +11,10 @@ Static recompiler and run-time for PlayStation 3 games (Cell PPU, SPU, RSX). Gam
 - **lv2 syscall**: `sc` with the number in r11 and arguments in r3..r10.
 - **HLE function**: a host implementation of a `cell*` or `sys_*` library function, called with the guest context.
 - **RSX**: the GPU. The game writes commands into a FIFO in main memory (`cellGcm`); the run-time interprets the NV4097/NV3089/NV0039 methods and renders on the host GPU.
+- **Origin**: how the analysis found a function (entry, export, descriptor in data, `bl` target, tail call, sweep, import stub). A function can have several.
+- **Import thunk**: the `li/oris/lwz/lwz/lwz/mtctr/bctr` sequence of a libstub entry; it loads a descriptor from the import slot and jumps to it.
+- **Jump table**: the table a `bctr` indexes; resolved by the analysis, it becomes a `switch` over the target addresses.
+- **Layout**: the fixed base address of every module (`config/modules.toml`), shared by the translation and the run-time.
 - **SPU**: the Cell's synergistic processors. Programs (SPU ELF) embedded in the modules are run by an SPU interpreter, scheduled through `sys_spu_*` and `cellSpurs` HLE.
 
 ## Rules

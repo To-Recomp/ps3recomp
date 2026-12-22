@@ -23,3 +23,9 @@ if(Python3_FOUND)
   add_test(NAME ppu_roundtrip_fuzz COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/ppu_roundtrip.py $<TARGET_FILE:ppu-dis> --fuzz 40)
   set_tests_properties(ppu_roundtrip_fuzz PROPERTIES SKIP_RETURN_CODE 77)
 endif()
+
+# Loader, NIDs, analysis and emitted jump tables on a synthetic PRX.
+add_executable(test_front test_front.cpp)
+target_link_libraries(test_front PRIVATE ps3rec ps3ppu)
+ps3_warnings(test_front)
+add_test(NAME front_end COMMAND test_front)

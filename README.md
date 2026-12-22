@@ -8,6 +8,47 @@ Bring your own game: nothing derived from a game is stored in this repository, a
 
 Status: loader, PPU front end and run-time in progress. See `CONTEXT.md` for the vocabulary and rules.
 
+## Front end (`ppu/`, `src/`, `tools/`)
+
+`ps3-gen <PS3_GAME dir> <out dir>` reads a plain game (`USRDIR/EBOOT.elf`, `USRDIR/MODULE/*.prx`), analyses every module and writes C++ for the run-time
+(see `docs/DESIGN.md`): per module a header, `<MOD>_<n>.cpp` files of 150 functions, a function table and a `PS3ModuleDesc`, plus `modules.cpp`
+(`ps3gen_modules[]`), `layout.toml` and a `CMakeLists.txt` defining `ps3game_generated` (compile with `-O1`; the code needs C++ exceptions).
+Options: `--module NAME` (repeatable), `--analyse-only`, `--no-comments`, `--imports`, `--nids`, `--layout`.
+
+| Tool | What it does |
+|---|---|
+| `ps3-info <elf/prx> [--relocs] [--analyse [--gaps]]` | segments, process/prx parameters, exports and imports by library with NIDs and SDK names, relocation counts by type, function discovery statistics |
+| `ps3-info nid <name>...` | NID of function names (first 4 bytes of SHA-1(name + 16-byte suffix), little endian) |
+| `ppu-dis <module> [--at <addr> [n]]`, `ppu-dis --fuzz <n>` | assembler text of every decoded word / a listing / random encodings of every table entry (for the LLVM round trip) |
+| `tools/gen_nids.py <rpcs3 checkout>` | regenerates `config/nids.txt` (public SDK names; every name that comes with a NID in the RPCS3 tables is checked against the algorithm) |
+
+**PPU decoder and emitter** (`ppu/ops.def`, `ppu/ppu.cpp`, `ppu/emit.cpp`, semantics in `include/ps3rt/ppu_ops.hpp` and `ppu_vec.hpp`): the full user-mode
+PowerPC 64 integer, branch, load/store (incl. byte-reversed, update, multiple, `lwarx/ldarx`, `dcbz` of a 128-byte line), floating point (single and double, `fcti*`,
+`fcfid`, FPSCR rounding mode) and AltiVec (all of VMX plus the Cell `lvlx/lvrx/stvlx/stvrx`) instructions. One table (`ops.def`) drives the decoder, the text
+formatter and the emitter. The design (a C++ function per guest function, a context struct, big-endian accessors, vectors as little-endian images) follows
+the MIT-licensed [XenonRecomp](https://github.com/hedge-dev/XenonRecomp); see `ppu/LICENSE-XenonRecomp.md`. The decoder and the emitter are written for the Cell
+(PPC64, 32-bit effective addresses, VMX, no VMX128).
+
+**Verification.**
+- `ppu_roundtrip_fuzz` (ctest, needs `llvm-mc`): every instruction of the table with random operands is printed as text, assembled by LLVM and must give the same word
+  (the fuzz covers every table entry; a manual run with `tests/ppu_roundtrip.py --module` over the 11 real modules gave 556k round-tripped words, the only differences being data words
+  in code segments with set reserved bits). Not covered by LLVM, checked by hand-computed cases only: the Cell-only instructions, `mftb` (LLVM turns it into `mfspr`), cache hints, string instructions.
+- `ppu_cases` (ctest): 146 hand-computed cases (`tests/ppu_cases.txt`) cover the integer/logical/shift/rotate/compare families, loads and stores of every size and form,
+  reservations, branches (loops, conditional returns, indirect calls, resolved jump tables), CR and SPR moves, FP arithmetic/fused/convert/compare/rounding mode and
+  loads/stores, and the AltiVec families (add/sub with saturation, min/max/avg, logic, shifts, rotates, perm, merge, pack/unpack, splat, multiply, multiply-sum,
+  sum-across, compares with CR6, float arithmetic, estimates, conversions, rounding, `lvx/stvx/lvlx/lvrx/stvlx/stvrx/lvsl/lvsr/lve*x/stve*x`, VSCR). The generator turns the
+  cases into C++ with the same emitter that translates the game, compiles and runs them. Expected values are computed by hand from the ISA. The words are
+  assembled once by `tests/mkcases.py` (LLVM) and committed.
+- `front_end` (ctest): a synthetic PRX built in memory (relocations, exports/imports, descriptor scan, import thunk, relative jump table, emitted switch).
+- Unicorn 2.1.4 was tried as a PowerPC reference and rejected: its PPC64 models drop MSR writes (no FP/VMX) and expose no vector registers.
+
+**Result on the Tales of Symphonia Chronicles disc** (BLUS31172, plain files): 11 modules, 27 452 functions, 2.33 M instructions translated, 1 instruction not translated
+(a `bcla` in data at the tail of a RATATOSK function), all jump tables resolved (24 + 6..7 per module, none unresolved), 210 MB of C++ (with comments), generated in about 3 s;
+EBOOT + SYMPHONIA compile with `-O1`. 1 056 distinct imports: all named by an SDK name or exported by another game module.
+
+**Not verified / limits:** see the end of `docs/DESIGN.md`. No generated program has run yet on a real game from this front end alone: the instruction semantics are tested by
+hand vectors, not by a reference interpreter.
+
 ## Run-time (`runtime/`, library `ps3rt_runtime`, runner `tools/ps3-run`)
 
 What a translated program links against: guest memory, the lv2 kernel, the library HLE (`cell*`, `sys*`) and the host front end. Generated code

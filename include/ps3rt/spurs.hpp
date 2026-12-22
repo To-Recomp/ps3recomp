@@ -130,7 +130,8 @@ class SpursKernel {
   struct Pm;
   void spu_main(u32 spu_num);
   void stop_threads();
-  SpursWorkload* pick(u32 spu_num);
+  SpursWorkload* pick(u32 spu_num, u32 avoid);
+  bool other_workload_wants(u32 spu_num, u32 wid);
   bool has_work(u32 taskset_ea);
   void run_taskset(Spu& spu, Env& env, u32 spu_num, u32 wid);
   void fatal(const std::string& m);

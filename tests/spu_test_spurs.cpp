@@ -165,7 +165,7 @@ void test_wait_signal_context() {
   CHECK(env.wait_for([&] { return env.bit(tsoff::waiting, id); }));
   CHECK(!env.bit(tsoff::running, id));
   // the context storage holds the LS block with the data and the saved registers
-  CHECK_EQ(env.get32(kCtxBase + 0x400 + ((8 - 6) << 11)), 0x1234ABCDu);
+  CHECK_EQ(env.get32(kCtxBase + 0x400), 0x1234ABCDu);   // blocks are stored in pattern order: block 8 first, the stack block 127 second
   bool wake = false;
   CHECK_EQ(env.k->ops().send_signal(kTaskset, id, &wake), 0);
   CHECK(wake);                       // the task was waiting

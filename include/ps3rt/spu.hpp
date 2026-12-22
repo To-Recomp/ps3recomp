@@ -251,6 +251,10 @@ class Spu {
   bool atomic_stat_valid_ = false;
 };
 
+// The mutex that makes getllar/putllc/putllc-unconditional atomic. Host code that updates a line an SPU may hold a reservation on (PPU side of
+// SPURS queues) takes it around its read-modify-write, so the SPU's putllc fails (or happens entirely before/after).
+std::mutex& reservation_mutex();
+
 // ---- disassembler and tools -----------------------------------------------------------------------------------------------
 // Text of one instruction word at `pc` (branch targets resolved).
 std::string disassemble(u32 word, u32 pc);

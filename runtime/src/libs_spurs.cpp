@@ -792,6 +792,11 @@ u64 _cellSpursLFQueuePushBody(Args& a) {
         const u32 size = m.r32(q + 0x10);
         const ea_t slot = static_cast<ea_t>((m.r64(q + 0x18) & ~1ull) + static_cast<u64>(size) * (pos >= depth ? pos - depth : pos));
         std::memcpy(P(slot), P(buf), size);
+        if (std::getenv("PS3RT_SPU_TRACE")) {
+          std::fprintf(stderr, "[spurs] LFQueue push pos %d slot 0x%08x entry:", pos, slot);
+          for (u32 i = 0; i < size && i < 64; i += 4) std::fprintf(stderr, " %08x", m.r32(buf + i));
+          std::fprintf(stderr, "\n");
+        }
         const s32 rc = lf_complete_push(m, q, pos, &waiter);
         if (rc) return E(static_cast<u32>(rc));
         signal_ea = static_cast<u32>(m.r64(q + 0x70));

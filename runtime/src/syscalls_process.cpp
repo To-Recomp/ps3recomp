@@ -357,6 +357,12 @@ u64 sys_ss_random_number_generator(Args& a) {
   return R(CELL_OK);
 }
 
+// ---- debug ----
+
+// (mode, handler descriptor, flags): registers a handler for PPU exceptions. There are no hardware exceptions here (a guest fault ends
+// the process with the fault report), so the registration is accepted and never called.
+u64 sys_dbg_register_ppu_exception_handler(Args&) { return R(CELL_OK); }
+
 // ---- SPU ----
 
 // (max_usable_spu, max_raw_spu): configures how many SPUs the process may use. Only the limits are recorded here; thread groups
@@ -458,6 +464,7 @@ void register_syscalls_process(Runtime&) {
                         "sys_vm_invalidate", "sys_vm_store", "sys_vm_sync"})
     add_syscall(n, sys_vm_noop);
   SYSCALL(sys_spu_initialize);
+  SYSCALL(sys_dbg_register_ppu_exception_handler);
   SYSCALL(sys_tty_write);
   SYSCALL(sys_tty_read);
   SYSCALL(sys_ss_random_number_generator);

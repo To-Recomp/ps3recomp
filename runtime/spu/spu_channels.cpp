@@ -1,17 +1,18 @@
 // SPU channels, mailboxes, signal notification, decrementer, events and the MFC (DMA commands complete synchronously, in order).
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 
 #include "ps3rt/spu.hpp"
 
 namespace ps3rt::spu {
 
-namespace {
-
 std::mutex& reservation_mutex() {
   static std::mutex m;
   return m;
 }
+
+namespace {
 
 u64 timebase_now() {
   const u64 ns = static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
@@ -413,6 +414,9 @@ bool dma_size_ok(u32 size, u32 lsa, u64 ea) {
 
 bool Spu::mfc_command(u32 cmdword) {
   const u32 opcode = cmdword & 0xFF;
+  static const bool trace = std::getenv("PS3RT_SPU_TRACE") != nullptr;  // one line per MFC command (debugging aid)
+  if (trace)
+    std::fprintf(stderr, "[spu %x pc %05x] mfc cmd 0x%02x lsa 0x%05x ea 0x%llx size 0x%x tag %u\n", id, pc, opcode, mfc_lsa_, static_cast<unsigned long long>((static_cast<u64>(mfc_eah_) << 32) | mfc_eal_), mfc_size_, mfc_tag_);
   switch (opcode) {
     case MFC_GETLLAR: case MFC_PUTLLC: case MFC_PUTLLUC: case MFC_PUTQLLUC: return mfc_atomic(opcode);
     case MFC_BARRIER: case MFC_EIEIO: case MFC_SYNC: std::atomic_thread_fence(std::memory_order_seq_cst); return true;
@@ -568,6 +572,7 @@ bool Spu::mfc_atomic(u32 opcode) {
           if (n != s && !cas_word(host + 4 * i, s, n)) ok = false;
         }
       }
+      if (std::getenv("PS3RT_SPU_TRACE")) std::fprintf(stderr, "[spu %x] putllc %s (reservation %s)\n", id, ok ? "ok" : "FAILED", have ? "held" : "lost");
       std::lock_guard<std::mutex> lk(m_);
       atomic_stat_ = ok ? MFC_PUTLLC_SUCCESS : MFC_PUTLLC_FAILURE;
       atomic_stat_valid_ = true;

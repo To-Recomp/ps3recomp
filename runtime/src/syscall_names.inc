@@ -632,3 +632,4 @@
 {983, "sys_crypto_engine_cipher_get_hash"},
 {984, "sys_crypto_engine_random_generate"},
 {985, "sys_dbg_get_console_type"},
+{988, "sys_dbg_register_ppu_exception_handler"},

@@ -10,6 +10,9 @@ namespace ps3rt::spu {
 
 namespace {
 
+const bool g_trace = std::getenv("PS3RT_SPU_TRACE") != nullptr;  // PM level trace (debugging aid)
+// SPURS workload priorities: 1 is the highest, 15 the lowest, 0 forbids the SPU (the kernel works with 16 - priority)
+inline int eff_priority(int p) { return p == 0 ? 0 : 16 - p; }
 std::mutex g_ts_mutex;  // serialises every host side read-modify-write of taskset / SPURS words
 
 inline std::atomic<u32>* word_at(u8* base, u32 ea) { return reinterpret_cast<std::atomic<u32>*>(base + ea); }
@@ -290,6 +293,7 @@ s32 SpursKernel::add_taskset_workload(u32 taskset_ea, const u8 priority[8], u32 
   ops_.wr32(spurs_ea_ + spoff::wklEnabled, enabled | (0x80000000u >> w));
   ops_.wr32(spurs_ea_ + spoff::wklMskB, ops_.rd32(spurs_ea_ + spoff::wklMskB) | (0x80000000u >> w));
   ops_.wr32(taskset_ea + tsoff::wid, w);
+  if (g_trace) std::fprintf(stderr, "[spurs] workload %u = taskset 0x%x '%s' prio %u %u %u %u %u %u %u %u contention %u..%u\n", w, taskset_ea, name.c_str(), priority[0], priority[1], priority[2], priority[3], priority[4], priority[5], priority[6], priority[7], k.min_contention, k.max_contention);
   *wid = w;
   return 0;
 }
@@ -336,15 +340,32 @@ bool SpursKernel::has_work(u32 ts) {
   return c.any();
 }
 
-SpursWorkload* SpursKernel::pick(u32 spu_num) {
+bool SpursKernel::other_workload_wants(u32 spu_num, u32 wid) {
+  std::lock_guard<std::mutex> lk(m_);
+  const SpursWorkload& cur = wk_[wid];
+  const int cur_prio = eff_priority(cur.priority[spu_num & 7]);
+  for (u32 w = 0; w < kSpursMaxWorkload; w++) {
+    if (w == wid) continue;
+    const SpursWorkload& o = wk_[w];
+    const int prio = eff_priority(o.priority[spu_num & 7]);
+    if (!o.in_use || prio == 0 || o.contention.load() >= o.max_contention) continue;
+    // a higher priority workload takes the SPU; an equal one shares it while the current workload uses more SPUs than its minimum
+    if (!(prio > cur_prio || (prio == cur_prio && cur.contention.load() > cur.min_contention))) continue;
+    if (has_work(o.taskset)) return true;
+  }
+  return false;
+}
+
+SpursWorkload* SpursKernel::pick(u32 spu_num, u32 avoid) {
   SpursWorkload* best = nullptr;
   int best_prio = 0;
   for (u32 w = 0; w < kSpursMaxWorkload; w++) {
     SpursWorkload& k = wk_[w];
-    if (!k.in_use || k.priority[spu_num & 7] == 0) continue;
+    if (w == avoid || !k.in_use || k.priority[spu_num & 7] == 0) continue;
     if (k.contention.load() >= k.max_contention) continue;
     if (!has_work(k.taskset)) continue;
-    if (!best || k.priority[spu_num & 7] > best_prio) { best = &k; best_prio = k.priority[spu_num & 7]; }
+    const int pr = eff_priority(k.priority[spu_num & 7]);
+    if (!best || pr > best_prio) { best = &k; best_prio = pr; }
   }
   return best;
 }
@@ -359,20 +380,24 @@ void SpursKernel::spu_main(u32 spu_num) {
     std::lock_guard<std::mutex> lk(m_);
     live_[spu_num & 7] = &spu;
   }
+  u32 avoid = 0xFFFFFFFFu;
   while (!stop_.load()) {
     SpursWorkload* w = nullptr;
     {
       std::unique_lock<std::mutex> lk(m_);
-      w = pick(spu_num);
+      w = pick(spu_num, avoid);
+      if (!w && avoid != 0xFFFFFFFFu) w = pick(spu_num, 0xFFFFFFFFu);
       if (!w) {
         const u64 gen = wake_gen_.load();
         cv_.wait_for(lk, std::chrono::milliseconds(1), [&] { return stop_.load() || wake_gen_.load() != gen; });
+        avoid = 0xFFFFFFFFu;
         continue;
       }
       w->contention.fetch_add(1);
     }
     const u32 wid = static_cast<u32>(w - wk_);
     run_taskset(spu, env, spu_num, wid);
+    avoid = wid;  // leaving a workload: give another one the chance first
     w->contention.fetch_sub(1);
     std::lock_guard<std::mutex> lk(m_);
     cv_.notify_all();
@@ -416,7 +441,7 @@ void SpursKernel::Env::mirror_taskset(Spu& s) {
   std::memcpy(s.ls() + kTctx, k->host_.mem + taskset, 0x80);
 }
 
-bool SpursKernel::Env::poll_status() { return false; }  // "no other workload should run here": cellSpursModulePollStatus returns 0
+bool SpursKernel::Env::poll_status() { return k->other_workload_wants(spu_num, wid); }
 
 s32 SpursKernel::Env::process_request(Spu& s, Request req, u32* sel_task, u32* sel_waiting) {
   TasksetOps& o = k->ops_;
@@ -564,10 +589,11 @@ s32 SpursKernel::Env::save_task_context(Spu& s) {
   s.ls_w32(kT_savedEventMask, evmask);
   s.ls_wq(kT_savedFpscr, Quad::from_words(s.fpscr[0], s.fpscr[1], s.fpscr[2], s.fpscr[3]));
   const u32 storage = store_and_blocks & ~0x7Fu;
-  if (!mapped(k->host_, storage, 0x400 + 0x7A * 0x800)) return CELL_SPURS_TASK_ERROR_STAT;
+  if (!mapped(k->host_, storage, 0x400 + alloc_blocks * 0x800)) return CELL_SPURS_TASK_ERROR_STAT;
   std::memcpy(k->host_.mem + storage, s.ls() + kT_savedLr, 0x380);
+  u32 slot = 0;  // the blocks of the pattern are stored one after the other (the size function is 0x400 + 0x800 * blocks)
   for (u32 i = 6; i < 128; i++)
-    if (pattern_block(pat, i)) std::memcpy(k->host_.mem + storage + 0x400 + ((i - 6) << 11), s.ls() + kTaskTop + ((i - 6) << 11), 0x800);
+    if (pattern_block(pat, i)) std::memcpy(k->host_.mem + storage + 0x400 + (slot++ << 11), s.ls() + (i << 11), 0x800);
   return 0;
 }
 
@@ -580,6 +606,7 @@ void SpursKernel::Env::dispatch(Spu& s) {
     return;
   }
   task_id = task;
+  if (g_trace) std::fprintf(stderr, "[spurs spu %u ts %05x] dispatch task %u (%s)\n", spu_num, taskset, task, waiting ? "resume" : "start");
   s.ls_w32(kT_taskId, task);
   const u32 ti_ea = taskset + tsoff::task_info + task * tsoff::task_info_size;
   std::memcpy(s.ls() + kT_taskInfo, k->host_.mem + ti_ea, tsoff::task_info_size);
@@ -626,8 +653,9 @@ void SpursKernel::Env::dispatch(Spu& s) {
     const u32 store_and_blocks = (static_cast<u32>(ti[0x1C]) << 24) | (static_cast<u32>(ti[0x1D]) << 16) | (static_cast<u32>(ti[0x1E]) << 8) | ti[0x1F];
     const u32 storage = store_and_blocks & ~0x7Fu;
     std::memcpy(s.ls() + kT_savedLr, k->host_.mem + storage, 0x380);
+    u32 slot = 0;
     for (u32 i = 6; i < 128; i++)
-      if (pattern_block(ti + 0x20, i)) std::memcpy(s.ls() + kTaskTop + ((i - 6) << 11), k->host_.mem + storage + 0x400 + ((i - 6) << 11), 0x800);
+      if (pattern_block(ti + 0x20, i)) std::memcpy(s.ls() + (i << 11), k->host_.mem + storage + 0x400 + (slot++ << 11), 0x800);
     const Quad fp = s.ls_rq(kT_savedFpscr);
     for (int i = 0; i < 4; i++) s.fpscr[i] = fp.w(i);
     s.wrch(MFC_WrTagMask, s.ls_r32(kT_savedTagMask));
@@ -642,6 +670,7 @@ void SpursKernel::Env::dispatch(Spu& s) {
 }
 
 s32 SpursKernel::Env::syscall(Spu& s, u32 num, u32 arg) {
+  if (g_trace) std::fprintf(stderr, "[spurs spu %u ts %05x task %u] syscall %u (r4 0x%x)\n", spu_num, taskset, task_id, num & 0xF, s.r[4].w(0));
   // the PM saves the callee saved context first (as the real policy module does), then handles the call
   save_context_regs(s);
   s32 rc = 0;
@@ -656,9 +685,14 @@ s32 SpursKernel::Env::syscall(Spu& s, u32 num, u32 arg) {
     }
     case SYSCALL_YIELD: {
       u32 dummy;
-      if (poll_status() || process_request(s, REQ_POLL, &dummy, &dummy)) {
+      const bool kernel_wants = poll_status();
+      if (kernel_wants || process_request(s, REQ_POLL, &dummy, &dummy)) {
         rc = save_task_context(s);
-        if (rc == 0) { process_request(s, REQ_YIELD_TASK, nullptr, nullptr); switched = true; }
+        if (rc == 0) {
+          process_request(s, REQ_YIELD_TASK, nullptr, nullptr);
+          switched = true;
+          if (kernel_wants) { pm_exit = true; return rc; }  // another workload gets this SPU
+        }
       }
       break;
     }
@@ -700,6 +734,9 @@ s32 SpursKernel::Env::syscall(Spu& s, u32 num, u32 arg) {
     default: rc = CELL_SPURS_TASK_ERROR_NOSYS; break;
   }
   (void)arg;
+  if (!switched && ((num & 0x0F) == SYSCALL_YIELD || (num & 0x0F) == SYSCALL_POLL))
+    std::this_thread::sleep_for(std::chrono::microseconds(30));  // a task polling in a loop must not burn a host core
+  if (g_trace) std::fprintf(stderr, "[spurs spu %u] syscall %u rc 0x%x switched %d\n", spu_num, num & 0xF, static_cast<u32>(rc), switched);
   if (switched) {
     // clear the GUID of the task and pick the next one
     std::memset(s.ls() + s.ls_r32(kT_guidAddr), 0, 16);

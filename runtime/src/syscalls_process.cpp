@@ -357,6 +357,16 @@ u64 sys_ss_random_number_generator(Args& a) {
   return R(CELL_OK);
 }
 
+// ---- SPU ----
+
+// (max_usable_spu, max_raw_spu): configures how many SPUs the process may use. Only the limits are recorded here; thread groups
+// and SPU execution belong to the SPU emulation.
+u64 sys_spu_initialize(Args& a) {
+  const u32 usable = a.u32_(0), raw = a.u32_(1);
+  if (usable > 6 || raw > 5 || usable < raw) return R(CELL_EINVAL);
+  return R(CELL_OK);
+}
+
 // ---- prx ----
 
 u64 _sys_prx_load_module(Args& a) {
@@ -447,6 +457,7 @@ void register_syscalls_process(Runtime&) {
   for (const char* n : {"sys_vm_append_memory", "sys_vm_return_memory", "sys_vm_lock", "sys_vm_unlock", "sys_vm_touch", "sys_vm_flush",
                         "sys_vm_invalidate", "sys_vm_store", "sys_vm_sync"})
     add_syscall(n, sys_vm_noop);
+  SYSCALL(sys_spu_initialize);
   SYSCALL(sys_tty_write);
   SYSCALL(sys_tty_read);
   SYSCALL(sys_ss_random_number_generator);

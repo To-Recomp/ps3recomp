@@ -23,6 +23,7 @@ struct Config {
   bool headless = true;
   bool log_hle = false;
   bool trace_syscalls = false;
+  bool skip_spurs_init = false;  // bring-up only: cellSpursInitialize*/Finalize succeed without an SPU (every other cellSpurs call still aborts)
   bool crash_report = false;  // print Runtime::report() when a fault kills the process (best effort)
   std::string nids_file;      // optional name list for log output
   u32 video_width = 1280;

@@ -29,6 +29,8 @@ struct ModuleImage {
   std::vector<ModExport> exports;
   ea_t start_opd = 0;  // module_start descriptor (0 = none)
   ea_t stop_opd = 0;
+  ea_t prologue_opd = 0;  // module_prologue (0x0d10fd3f): runs static initialisers, then calls module_start(args, argp)
+  ea_t epilogue_opd = 0;
   ea_t tls_addr = 0;   // PT_TLS image address
   u32 tls_filesz = 0;
   u32 tls_memsz = 0;

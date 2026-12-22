@@ -105,6 +105,9 @@ bool Runtime::init(std::string& err) {
     err = "cannot reserve 4 GiB of address space for the guest";
     return false;
   }
+  // The module prologue of the game's PRX reads and counts at absolute addresses 0x34 / 0x38 (a compiler-emitted reference to a
+  // weak symbol resolved to 0); the process has a readable, writable, zero first page.
+  mem.map(0, 0x1000);
   mem.map(Hle::kDescBase, Hle::kDescSize);
   mem.map(Hle::kVarBase, Hle::kVarSize);
   mem.map(map::kLibcHeap, map::kLibcHeapSize);
@@ -237,6 +240,8 @@ s32 Runtime::start_module(LoadedModule& m, PPCContext& ctx, u64 args, ea_t argp)
   if (m.started) return 0;
   m.started = true;
   if (!m.image.start_opd) return 0;
+  // lv2 hands the start entry to the module's prologue, which runs the static constructors and then module_start(args, argp).
+  if (m.image.prologue_opd) return static_cast<s32>(call_guest(ctx, m.image.prologue_opd, m.image.start_opd, args, argp));
   return static_cast<s32>(call_guest(ctx, m.image.start_opd, args, argp));
 }
 

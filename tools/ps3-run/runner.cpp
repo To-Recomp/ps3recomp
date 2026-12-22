@@ -29,6 +29,7 @@ void usage() {
                "  --user-dir <dir>    host directory of /dev_hdd0, /dev_hdd1, /dev_flash (default: per-user data dir, or $PS3RT_USER_DIR)\n"
                "  --headless          no window, no audio device, no controller (the guest still gets a connected, idle pad)\n"
                "  --null-gpu          bring-up GPU: consumes the FIFO, completes flips at 60 Hz, draws nothing (default: abort on first RSX use)\n"
+               "  --bringup-skip-spurs  cellSpursInitialize/Finalize succeed without SPU (bring-up only; later SPURS calls still abort)\n"
                "  --log-hle           log every library function call\n"
                "  --trace-syscalls    log every lv2 syscall and its result\n"
                "  --nids <file>       name list for log output (default: config/nids.txt of the source tree when present)\n"
@@ -93,6 +94,8 @@ bool map_module(const PS3ModuleDesc& d, const std::string& game_dir, Memory& mem
     if (const u32 opd = mod.entry_opd()) out.start_opd = bias + opd;
     for (const auto& e : mod.exports)
       if (e.library.empty() && e.nid == 0xab779874u) out.stop_opd = bias + e.addr;
+      else if (e.library.empty() && e.nid == 0x0d10fd3fu) out.prologue_opd = bias + e.addr;
+      else if (e.library.empty() && e.nid == 0x330f7005u) out.epilogue_opd = bias + e.addr;
   }
   out.tls_addr = mod.tls_vaddr ? bias + mod.tls_vaddr : 0;
   out.tls_filesz = mod.tls_filesz;
@@ -122,6 +125,7 @@ int ps3rt_run_main(int argc, char** argv) {
     else if (a == "--user-dir") cfg.user_dir = need("--user-dir");
     else if (a == "--headless") cfg.headless = true;
     else if (a == "--null-gpu") use_null_gpu = true;
+    else if (a == "--bringup-skip-spurs") cfg.skip_spurs_init = true;
     else if (a == "--log-hle") cfg.log_hle = true;
     else if (a == "--trace-syscalls") cfg.trace_syscalls = true;
     else if (a == "--nids") cfg.nids_file = need("--nids");

@@ -158,6 +158,81 @@ u64 cellSyncQueueClear(Args& a) {
   return R(CELL_OK);
 }
 
+// ---- cellSpurs attribute: plain data (CellSpursAttribute, 0x1000 bytes reserved by the caller; ps3rt's layout, only this library reads it) ----
+// +0 revision, +4 sdkVersion, +8 nSpus, +12 spuThreadGroupPriority, +16 ppuThreadPriority, +20 exitIfNoWork, +24 name prefix (<= 15 chars),
+// +40 prefix size, +44 thread group type, +48 spu printf enabled.
+
+u64 _cellSpursAttributeInitialize(Args& a) {
+  // (attr, revision, sdkVersion, nSpus, spuPriority, ppuPriority, exitIfNoWork)
+  const ea_t p = a.ptr(0);
+  if (!p) return R(0x80410711);  // CELL_SPURS_CORE_ERROR_NULL_POINTER
+  if (p & 7) return R(0x80410710);  // ALIGN
+  a.mem.fill(p, 0, 0x80);
+  a.mem.w32(p, a.u32_(1));
+  a.mem.w32(p + 4, a.u32_(2));
+  a.mem.w32(p + 8, a.u32_(3));
+  a.mem.w32(p + 12, a.u32_(4));
+  a.mem.w32(p + 16, a.u32_(5));
+  a.mem.w8(p + 20, static_cast<u8>(a.u32_(6) & 1));
+  return R(CELL_OK);
+}
+u64 cellSpursAttributeSetNamePrefix(Args& a) {
+  const ea_t p = a.ptr(0);
+  const u32 n = a.u32_(2);
+  if (!p || !a.ptr(1)) return R(0x80410711);
+  if (p & 7) return R(0x80410710);
+  if (n > 15) return R(0x80410702);  // CELL_SPURS_CORE_ERROR_INVAL
+  a.mem.fill(p + 24, 0, 16);
+  a.mem.write(p + 24, a.mem.base() + a.ptr(1), n);
+  a.mem.w32(p + 40, n);
+  return R(CELL_OK);
+}
+u64 cellSpursAttributeSetSpuThreadGroupType(Args& a) {
+  const ea_t p = a.ptr(0);
+  if (!p) return R(0x80410711);
+  if (p & 7) return R(0x80410710);
+  a.mem.w32(p + 44, a.u32_(1));
+  return R(CELL_OK);
+}
+u64 cellSpursAttributeEnableSpuPrintfIfAvailable(Args& a) {
+  const ea_t p = a.ptr(0);
+  if (!p) return R(0x80410711);
+  if (p & 7) return R(0x80410710);
+  a.mem.w32(p + 48, 1);
+  return R(CELL_OK);
+}
+
+// Task / taskset attributes: plain data as well. ps3rt layout: +0 revision, +4 sdkVersion, +8.. caller-visible flags, +0x20 name pointer.
+u64 attr_init(Args& a, u32 words) {
+  const ea_t p = a.ptr(0);
+  if (!p) return R(0x80410711);
+  if (p & 7) return R(0x80410710);
+  a.mem.fill(p, 0, 0x80);
+  a.mem.w32(p, a.u32_(1));
+  a.mem.w32(p + 4, a.u32_(2));
+  (void)words;
+  return R(CELL_OK);
+}
+u64 _cellSpursTaskAttributeInitialize(Args& a) { return attr_init(a, 0); }
+u64 _cellSpursTaskAttribute2Initialize(Args& a) { return attr_init(a, 0); }
+u64 _cellSpursTasksetAttributeInitialize(Args& a) { return attr_init(a, 0); }
+u64 _cellSpursTasksetAttribute2Initialize(Args& a) { return attr_init(a, 0); }
+u64 cellSpursTasksetAttributeSetName(Args& a) {
+  if (!a.ptr(0) || !a.ptr(1)) return R(0x80410711);
+  a.mem.w32(a.ptr(0) + 0x20, a.ptr(1));
+  return R(CELL_OK);
+}
+
+// Bring-up switch (ps3-run --bringup-skip-spurs): no SPURS instance exists, so anything that uses it aborts later by name.
+u64 cellSpursInitializeWithAttribute(Args& a) {
+  if (!Runtime::get().cfg.skip_spurs_init)
+    fatal("cellSpurs::cellSpursInitializeWithAttribute called from lr=0x%llx: cellSpurs needs SPU emulation (SPU agent); "
+          "--bringup-skip-spurs lets the run continue without it", static_cast<unsigned long long>(a.ctx.lr));
+  log(LogLevel::Warn, "cellSpursInitializeWithAttribute skipped (bring-up): no SPURS instance at 0x%08x", a.ptr(0));
+  return R(CELL_OK);
+}
+u64 cellSpursFinalize(Args&) { return R(CELL_OK); }
+
 }  // namespace
 
 void register_lib_sync(Runtime& r) {
@@ -196,6 +271,17 @@ void register_lib_sync(Runtime& r) {
       "cellSpursJoinTaskset", "cellSpursShutdownTaskset", "cellSpursTaskGetContextSaveAreaSize", "cellSpursTasksetAttributeSetName",
       "cellSpursGetSpuGuid", "cellSpursGetInfo", "cellSpursSetPriorities", "cellSpursAttachLv2EventQueue"};
   for (const char* n : spurs) h.add_abort("cellSpurs", n, "cellSpurs needs SPU emulation (SPU agent)");
+  HLE_ADD(h, "cellSpurs", _cellSpursAttributeInitialize);
+  HLE_ADD(h, "cellSpurs", cellSpursAttributeSetNamePrefix);
+  HLE_ADD(h, "cellSpurs", cellSpursAttributeSetSpuThreadGroupType);
+  HLE_ADD(h, "cellSpurs", cellSpursAttributeEnableSpuPrintfIfAvailable);
+  HLE_ADD(h, "cellSpurs", _cellSpursTaskAttributeInitialize);
+  HLE_ADD(h, "cellSpurs", _cellSpursTaskAttribute2Initialize);
+  HLE_ADD(h, "cellSpurs", _cellSpursTasksetAttributeInitialize);
+  HLE_ADD(h, "cellSpurs", _cellSpursTasksetAttribute2Initialize);
+  HLE_ADD(h, "cellSpurs", cellSpursTasksetAttributeSetName);
+  HLE_ADD(h, "cellSpurs", cellSpursInitializeWithAttribute);
+  HLE_ADD(h, "cellSpurs", cellSpursFinalize);
   static const char* const jq[] = {"_cellSpursCreateJobQueueWithJobDescriptorPool", "_cellSpursJobQueuePort2CopyPushJobBody",
                                    "_cellSpursJobQueuePort2PushJobBody", "cellSpursJobQueueAttributeInitialize",
                                    "cellSpursJobQueuePort2Create", "cellSpursJobQueuePort2Destroy", "cellSpursJobQueuePort2Sync",

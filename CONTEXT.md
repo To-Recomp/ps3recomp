@@ -1,0 +1,22 @@
+# ps3recomp
+
+Static recompiler and run-time for PlayStation 3 games (Cell PPU, SPU, RSX). Game-agnostic: per-game facts live in the game repository (`tos-recomp` for Tales of Symphonia Chronicles).
+
+## Language
+
+- **Plain input**: the player supplies a *decrypted* `PS3_GAME` tree: `EBOOT.elf` and the `*.prx` modules as plain ELF64 (type `ET_EXEC` 2 or PRX 0xFFA4), data files as on the disc. The repository never reads SELF, EBOOT.BIN, SPRX, PKG or an encrypted ISO.
+- **Module**: one ELF/PRX. A PRX is position independent and carries relocations in a `PT_PROC_SPECIFIC` segment (type `0x700000a4`); at prepare time each PRX gets a fixed load address and the translated code is specific to it. The run-time maps modules at those addresses.
+- **Function descriptor (OPD)**: PS3's PPC64 ABI with 32-bit pointers: a descriptor is `{u32 entry, u32 toc}`; a call through a pointer loads both and sets r2. Indirect calls resolve the entry address in the dispatch table.
+- **NID**: 32-bit id of an exported/imported function or variable: first 4 bytes (big endian) of SHA-1(name + fixed 16-byte suffix). Imports are resolved by NID to a host (HLE) function.
+- **lv2 syscall**: `sc` with the number in r11 and arguments in r3..r10.
+- **HLE function**: a host implementation of a `cell*` or `sys_*` library function, called with the guest context.
+- **RSX**: the GPU. The game writes commands into a FIFO in main memory (`cellGcm`); the run-time interprets the NV4097/NV3089/NV0039 methods and renders on the host GPU.
+- **SPU**: the Cell's synergistic processors. Programs (SPU ELF) embedded in the modules are run by an SPU interpreter, scheduled through `sys_spu_*` and `cellSpurs` HLE.
+
+## Rules
+
+- Nothing derived from a game is committed. Public SDK knowledge (library function names, NID derivation, syscall numbers, RSX method numbers) may be.
+- No decryption code, no keys.
+- Differential tests against an independent reference are the correctness bar for the instruction sets.
+- Heavy jobs one at a time (`flock /var/tmp/heavy.lock nice -n 19 ...`), builds `-j4`, build trees under `/var/tmp`.
+- Base for the PPU front end: the MIT-licensed XenonRecomp already vendored in `tov-recomp/xenon` (PPC64 + VMX recompiler); keep its license file and attribution when importing it.

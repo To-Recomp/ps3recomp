@@ -213,6 +213,12 @@ int main() {
   frag_run({{0x12, {fdst(0x12, 0, 0, false), fsrc(0), fsrc12(0), fsrc12(0), 0}}, {0x01, {fdst(0x01, 0, kXYZW, true), fsrc(0, 1), fsrc12(0, 2), fsrc12(0, 3), 0}}}, A, B, C);
   expect("fp KIL", {{0, 0, 0, 0}});
 
+  // per-texture-unit control register arrays: every element is a known register (0x0B60 is the ninth TEX_COORD_CONTROL; an element
+  // outside the table used to abort the run with "not a known RSX method")
+  h.method_vec(NV4097_SET_TEXTURE_CONTROL2, std::vector<u32>(16, 0));
+  h.method_vec(NV4097_SET_TEX_COORD_CONTROL, std::vector<u32>(10, 0));
+  h.submit();
+
   const auto unimpl = h.gpu->unimplemented_methods();
   for (const auto& u : unimpl) std::fprintf(stderr, "unimplemented method used by a test: %s\n", u.c_str());
   CHECK(unimpl.empty());

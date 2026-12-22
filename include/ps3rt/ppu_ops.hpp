@@ -285,3 +285,35 @@ PS3RT_INLINE bool ppc_trap_cond(unsigned to, int64_t a, int64_t b)
     return ((to & 16) && a < b) || ((to & 8) && a > b) || ((to & 4) && a == b) || ((to & 2) && uint64_t(a) < uint64_t(b)) ||
            ((to & 1) && uint64_t(a) > uint64_t(b));
 }
+
+// lswi/lswx/stswi/stswx: n bytes from/to consecutive registers starting at rt (wrapping r31 -> r0), high byte first; each register
+// written by a load has its upper word cleared and the unused low bytes of the last register are zero.
+PS3RT_INLINE void ppc_lsw(PPCContext& ctx, const uint8_t* base, uint32_t ea, unsigned n, unsigned rt)
+{
+    unsigned r = (rt - 1) & 31, i = 32;
+    for (; n > 0; n--, ea++)
+    {
+        if (i == 32)
+        {
+            r = (r + 1) & 31;
+            ctx.r[r].u64 = 0;
+        }
+        ctx.r[r].u64 |= uint64_t(base[ea]) << (56 - i);
+        i += 8;
+        if (i == 64)
+            i = 32;
+    }
+}
+PS3RT_INLINE void ppc_stsw(const PPCContext& ctx, uint8_t* base, uint32_t ea, unsigned n, unsigned rs)
+{
+    unsigned r = (rs - 1) & 31, i = 32;
+    for (; n > 0; n--, ea++)
+    {
+        if (i == 32)
+            r = (r + 1) & 31;
+        base[ea] = uint8_t(ctx.r[r].u64 >> (56 - i));
+        i += 8;
+        if (i == 64)
+            i = 32;
+    }
+}

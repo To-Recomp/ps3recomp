@@ -40,7 +40,15 @@ the MIT-licensed [XenonRecomp](https://github.com/hedge-dev/XenonRecomp); see `p
   cases into C++ with the same emitter that translates the game, compiles and runs them. Expected values are computed by hand from the ISA. The words are
   assembled once by `tests/mkcases.py` (LLVM) and committed.
 - `front_end` (ctest): a synthetic PRX built in memory (relocations, exports/imports, descriptor scan, import thunk, relative jump table, emitted switch).
-- Unicorn 2.1.4 was tried as a PowerPC reference and rejected: its PPC64 models drop MSR writes (no FP/VMX) and expose no vector registers.
+- `ppu_difftest` (ctest, only with `-DPS3_UNICORN_PYTHON=<python>`): `tools/ppu_difftest.py` generates thousands of random programs per instruction (random registers,
+  edge-value pools, every BO/BI form, reservations, `lmw/stmw/lswi/lswx/stswi/stswx`, FP and AltiVec), translates them with the real emitter (`tests/ppu_difftest_gen.cpp`),
+  runs the same programs in Unicorn/QEMU and compares r0-r31, CR, XER (SO/OV/CA), LR, CTR, a memory window, and for FP/VMX the FPRs, VRs, FPSCR[RN] and VSCR[SAT].
+  Unicorn 2.1.4 only models a 64-bit PPC when patched (its `ctl_set_cpu_model` picks a 32-bit CPU for PPC64: `ppu_difftest.py --patch-unicorn <src>` applies the one-line fix; build
+  Unicorn with `-DUNICORN_ARCH=ppc` and replace `libunicorn.so.2` of a venv). Last runs: about 0.9 M integer cases, 30 k FP cases, 205 k AltiVec cases, 0 mismatches.
+  Not compared: results the ISA leaves undefined (`div*` by zero/overflow, high word of `divw`/`mulhw`), Cell-only instructions (kept as hand vectors).
+  Where QEMU is known to deviate from the ISA the harness skips the field and `ppu_cases.txt` has a hand vector instead: positive overflow of `fcti*` (QEMU returns the NaN pattern),
+  NaN source of `vctsxs/vctuxs` (SAT), `stfs` rounding (QEMU truncates), `fmadds` double rounding, `fnm*` in directed rounding modes (QEMU negates before rounding),
+  `vexptefp/vlogefp` (QEMU's polynomial is inaccurate; compared with libm to a tolerance), AltiVec float with FPSCR[RN] != nearest (the generated code follows the host mode).
 
 **Result on the Tales of Symphonia Chronicles disc** (BLUS31172, plain files): 11 modules, 27 452 functions, 2.33 M instructions translated, 1 instruction not translated
 (a `bcla` in data at the tail of a RATATOSK function), all jump tables resolved (24 + 6..7 per module, none unresolved), 210 MB of C++ (with comments), generated in about 3 s;

@@ -59,7 +59,7 @@ branches, `bl` = `ctx.lr = next; callee(ctx, base);`, `blr` = `return;`, `sc` = 
 
 ## Limits
 
-- Code that rewrites its return address, `setjmp/longjmp`, computed returns, self-modifying code and `lswx/lswi/stswx/stswi` are not translated
+- Code that rewrites its return address, `setjmp/longjmp`, computed returns, self-modifying code are not translated
   (they become a `ps3rt_unimplemented` call naming the address).
 - FPSCR exception flags and FP exception enables are not modelled (only the rounding mode, mirrored to the host FPU with `fesetround`); the
   reciprocal/square-root/exp/log estimates (`fres`, `frsqrte`, `vrefp`, `vrsqrtefp`, `vexptefp`, `vlogefp`) are exact instead of table based.

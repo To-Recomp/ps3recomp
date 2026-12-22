@@ -691,6 +691,10 @@ Flow emit(const Insn& in, const Env& env, std::string& out)
     case Op::STDCX_:
         w.ln("%s.lt = 0; %s.gt = 0; %s.eq = ppc_stdcx(ctx, base, %s, %s.u64); %s.so = ctx.xer.so;", CR(0).c_str(), CR(0).c_str(), CR(0).c_str(), ea_x(a, b).c_str(), R(d).c_str(), CR(0).c_str());
         return Flow::Next;
+    case Op::LSWI: w.ln("ppc_lsw(ctx, base, %s, %u, %u);", a == 0 ? "0u" : (R(a) + ".u32").c_str(), ((in.raw >> 11) & 31) ? ((in.raw >> 11) & 31) : 32u, d); return Flow::Next;
+    case Op::STSWI: w.ln("ppc_stsw(ctx, base, %s, %u, %u);", a == 0 ? "0u" : (R(a) + ".u32").c_str(), ((in.raw >> 11) & 31) ? ((in.raw >> 11) & 31) : 32u, d); return Flow::Next;
+    case Op::LSWX: w.ln("ppc_lsw(ctx, base, %s, ctx.xer.bytecount, %u);", ea_x(a, b).c_str(), d); return Flow::Next;
+    case Op::STSWX: w.ln("ppc_stsw(ctx, base, %s, ctx.xer.bytecount, %u);", ea_x(a, b).c_str(), d); return Flow::Next;
     case Op::LMW:
         w.ln("{ uint32_t ea = %s; for (unsigned i = %u; i < 32; i++, ea += 4) ctx.r[i].u64 = PPC_LOAD_U32(ea); }", ea_d(a, in.simm).c_str(), d);
         return Flow::Next;

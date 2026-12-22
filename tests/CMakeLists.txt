@@ -29,3 +29,14 @@ add_executable(test_front test_front.cpp)
 target_link_libraries(test_front PRIVATE ps3rec ps3ppu)
 ps3_warnings(test_front)
 add_test(NAME front_end COMMAND test_front)
+
+# Differential test of the instruction semantics against a reference emulator (tools/ppu_difftest.py).
+add_executable(ppu-difftest-gen ppu_difftest_gen.cpp)
+target_link_libraries(ppu-difftest-gen PRIVATE ps3ppu)
+ps3_warnings(ppu-difftest-gen)
+
+# Differential test against Unicorn/QEMU (needs a Unicorn built with the PPC64 CPU model fix, see README).
+set(PS3_UNICORN_PYTHON "" CACHE FILEPATH "Python with a patched unicorn 2.x for tools/ppu_difftest.py")
+if(PS3_UNICORN_PYTHON)
+  add_test(NAME ppu_difftest COMMAND ${PS3_UNICORN_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/../tools/ppu_difftest.py --build ${CMAKE_BINARY_DIR} --per-op 10 --states 8 --family all --work ${CMAKE_BINARY_DIR}/difftest)
+endif()

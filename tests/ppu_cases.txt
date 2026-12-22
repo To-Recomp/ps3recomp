@@ -1217,3 +1217,51 @@ asm: mtvscr 1
 asm: mfvscr 2
 words: 10000e44 10400604
 post: ctx.vscr == 0x10001u && veq32(V(2), 0, 0, 0, 0x10001u)
+
+# ------------------------------------------------------------------ cases found by the differential test against QEMU
+# (the reference differs from the ISA there: positive overflow of fcti*, NaN source of vct*xs, stfs rounding, double rounding in fmadds)
+case fcti_saturation_and_nan
+pre: F(1).f64 = 1e20; F(2).u64 = 0x7FF8000000000000ull; F(3).f64 = std::numeric_limits<double>::infinity(); F(4).f64 = -std::numeric_limits<double>::infinity();
+asm: fctid 10, 1
+asm: fctidz 11, 1
+asm: fctid 12, 2
+asm: fctiw 13, 2
+asm: fctiw 14, 3
+asm: fctiwz 15, 4
+asm: fctiwz 16, 3
+words: fd400e5c fd600e5e fd80165c fda0101c fdc0181c fde0201e fe00181e
+post: F(10).u64 == 0x7FFFFFFFFFFFFFFFull && F(11).u64 == 0x7FFFFFFFFFFFFFFFull && F(12).u64 == 0x8000000000000000ull && F(13).u32 == 0x80000000u && F(14).u32 == 0x7FFFFFFFu && F(15).u32 == 0x80000000u && F(16).u32 == 0x7FFFFFFFu
+
+case stfs_rounds_to_nearest
+pre: F(2).f64 = -15.38467494340361; R(4).u64 = 0x2000;
+asm: stfs 2, 0(4)
+words: d0440000
+post: M32(0x2000) == 0xC17627A1u
+
+case fnmadds_rounds_once
+pre: F(2).f64 = 2641608192.0; F(3).f64 = 2.5; F(4).u64 = 0xBE9BCB27C0000000ull;
+asm: fnmadds 1, 2, 3, 4
+asm: fmadds 5, 2, 3, 4
+words: ec2220fe eca220fa
+post: F(1).u64 == 0xC1F89A15A0000000ull && F(5).u64 == 0x41F89A15A0000000ull
+
+case vctsxs_vctuxs_nan_source_sets_sat
+pre: vset32(V(1), 0x7FC00000u, 0x3F800000u, 0xFFC00000u, 0);
+asm: vctsxs 2, 1, 0
+words: 10400bca
+post: veq32(V(2), 0, 1, 0, 0) && (ctx.vscr & 1) == 1
+
+case vctuxs_nan_source_sets_sat
+pre: vset32(V(1), 0x7FC00000u, 0x40000000u, 0, 0);
+asm: vctuxs 2, 1, 0
+words: 10400b8a
+post: veq32(V(2), 0, 2, 0, 0) && (ctx.vscr & 1) == 1
+
+case vrfi_keep_the_sign_of_zero
+pre: vset32(V(1), 0x80000000u, 0, 0xBF000000u, 0x3F000000u);
+asm: vrfim 2, 1
+asm: vrfip 3, 1
+asm: vrfiz 4, 1
+asm: vrfin 5, 1
+words: 10400aca 10600a8a 10800a4a 10a00a0a
+post: veq32(V(2), 0x80000000u, 0, 0xBF800000u, 0) && veq32(V(3), 0x80000000u, 0, 0x80000000u, 0x3F800000u) && veq32(V(4), 0x80000000u, 0, 0x80000000u, 0) && veq32(V(5), 0x80000000u, 0, 0x80000000u, 0)

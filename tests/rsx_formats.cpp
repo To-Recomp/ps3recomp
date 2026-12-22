@@ -3,10 +3,72 @@
 #include <cstring>
 
 #include "../runtime/tests/check.hpp"
+#include "png_writer.hpp"
 #include "rsx_formats.hpp"
 
 using namespace ps3rt;
 using namespace ps3rt::rsx;
+
+// Independent PNG reader for stored-deflate files: checks signature, chunk CRCs, zlib header, block structure, Adler-32 and the filter bytes.
+static u32 crc32_bitwise(const u8* p, size_t n) {
+  u32 c = 0xFFFFFFFFu;
+  for (size_t i = 0; i < n; ++i) {
+    c ^= p[i];
+    for (int k = 0; k < 8; ++k) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1)));
+  }
+  return ~c;
+}
+static u32 be(const u8* p) { return (u32(p[0]) << 24) | (u32(p[1]) << 16) | (u32(p[2]) << 8) | p[3]; }
+static bool png_decode(const std::vector<u8>& f, u32& w, u32& h, std::vector<u8>& rgba) {
+  static const u8 sig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+  if (f.size() < 8 || std::memcmp(f.data(), sig, 8)) return false;
+  size_t pos = 8;
+  std::vector<u8> idat;
+  bool have_end = false;
+  while (pos + 12 <= f.size()) {
+    const u32 len = be(&f[pos]);
+    if (pos + 12 + len > f.size()) return false;
+    if (be(&f[pos + 8 + len]) != crc32_bitwise(&f[pos + 4], 4 + len)) return false;
+    const char* type = reinterpret_cast<const char*>(&f[pos + 4]);
+    if (!std::memcmp(type, "IHDR", 4)) {
+      if (len != 13 || f[pos + 16] != 8 || f[pos + 17] != 6 || f[pos + 18] != 0 || f[pos + 19] != 0 || f[pos + 20] != 0) return false;
+      w = be(&f[pos + 8]);
+      h = be(&f[pos + 12]);
+    } else if (!std::memcmp(type, "IDAT", 4)) {
+      idat.insert(idat.end(), f.begin() + pos + 8, f.begin() + pos + 8 + len);
+    } else if (!std::memcmp(type, "IEND", 4)) {
+      have_end = len == 0 && pos + 12 == f.size();
+    }
+    pos += 12 + len;
+  }
+  if (!have_end || idat.size() < 6 || (idat[0] & 0x0F) != 8 || ((u32(idat[0]) << 8 | idat[1]) % 31) != 0) return false;
+  std::vector<u8> raw;
+  size_t q = 2;
+  for (;;) {  // stored blocks only
+    if (q + 5 > idat.size() - 4) return false;
+    const bool last = idat[q] & 1;
+    if ((idat[q] >> 1 & 3) != 0) return false;
+    const u32 n = idat[q + 1] | (u32(idat[q + 2]) << 8);
+    if ((idat[q + 3] | (u32(idat[q + 4]) << 8)) != (~n & 0xFFFF)) return false;
+    q += 5;
+    if (q + n > idat.size() - 4) return false;
+    raw.insert(raw.end(), idat.begin() + q, idat.begin() + q + n);
+    q += n;
+    if (last) break;
+  }
+  if (q + 4 != idat.size()) return false;
+  u32 a = 1, b = 0;
+  for (u8 c : raw) { a = (a + c) % 65521; b = (b + a) % 65521; }
+  if (be(&idat[q]) != ((b << 16) | a)) return false;
+  if (raw.size() != size_t(h) * (1 + size_t(w) * 4)) return false;
+  rgba.clear();
+  for (u32 y = 0; y < h; ++y) {
+    const u8* row = &raw[size_t(y) * (1 + size_t(w) * 4)];
+    if (row[0] != 0) return false;  // filter type None
+    rgba.insert(rgba.end(), row + 1, row + 1 + size_t(w) * 4);
+  }
+  return true;
+}
 
 static bool near(float a, float b) { return std::fabs(a - b) < 1e-5f; }
 
@@ -275,5 +337,24 @@ int main() {
   CHECK(compare_func_valid(0x200) && compare_func_valid(0x207) && !compare_func_valid(0x208) && !compare_func_valid(0x1FF));
   CHECK(stencil_op_valid(0x1E00) && stencil_op_valid(0x150A) && stencil_op_valid(0x8508) && !stencil_op_valid(0x1E04));
   CHECK(logic_op_valid(0x1500) && logic_op_valid(0x150F) && !logic_op_valid(0x1510));
+  // ---- PNG encoder: decoded by the independent reader above ----
+  {
+    const u8 px[16] = {1, 2, 3, 4, 250, 251, 252, 253, 0, 0, 0, 0, 255, 255, 255, 255};
+    std::vector<u8> out;
+    u32 w = 0, h = 0;
+    const std::vector<u8> png = encode_png(2, 2, px);
+    CHECK(png_decode(png, w, h, out));
+    CHECK_EQ(w, 2u);
+    CHECK_EQ(h, 2u);
+    CHECK(out.size() == 16 && !std::memcmp(out.data(), px, 16));
+    // IEND is the last 12 bytes with the well known CRC 0xAE426082
+    CHECK_EQ(be(&png[png.size() - 4]), 0xAE426082u);
+    // 100 x 200 x 4 + 200 filter bytes = 80200 bytes: two stored blocks
+    std::vector<u8> big(100 * 200 * 4);
+    for (size_t i = 0; i < big.size(); ++i) big[i] = static_cast<u8>(i * 7 + (i >> 8));
+    const std::vector<u8> png2 = encode_png(100, 200, big.data());
+    CHECK(png_decode(png2, w, h, out));
+    CHECK(w == 100 && h == 200 && out == big);
+  }
   return TEST_RESULT();
 }

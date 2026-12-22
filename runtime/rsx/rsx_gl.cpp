@@ -10,9 +10,28 @@
 
 #include "ps3rt/host.hpp"
 #include "rsx_backend.hpp"
+#include "png_writer.hpp"
+#include <cstdlib>
+#include <cstdio>
 #include "rsx_formats.hpp"
 
 namespace ps3rt::rsx {
+
+static bool debug_log_shader() {
+  static const bool on = [] {
+    const char* e = std::getenv("PS3RT_RSX_LOG");
+    return e && std::strstr(e, "shader");
+  }();
+  return on;
+}
+
+static bool debug_log_draw() {
+  static const bool on = [] {
+    const char* e = std::getenv("PS3RT_RSX_LOG");
+    return e && std::strstr(e, "draw");
+  }();
+  return on;
+}
 
 using namespace gl;
 
@@ -945,6 +964,7 @@ bool GlBackend::draw(const RegFile& rf, const DrawBatch& b, u32 vp_generation, s
       err = "fragment program translation: " + err;
       return false;
     }
+    if (debug_log_shader()) std::fprintf(stderr, "[rsx fragment shader %016llx]\n%s\n", static_cast<unsigned long long>(fkey), fe.info.glsl.c_str());
     fe.shader = d.compile(GL_FRAGMENT_SHADER, fe.info.glsl, err);
     if (!fe.shader) return false;
     fit = d.fs_cache.emplace(fkey, std::move(fe)).first;
@@ -977,6 +997,7 @@ bool GlBackend::draw(const RegFile& rf, const DrawBatch& b, u32 vp_generation, s
       err = "vertex program translation: " + err;
       return false;
     }
+    if (debug_log_shader()) std::fprintf(stderr, "[rsx vertex shader %016llx]\n%s\n", static_cast<unsigned long long>(vkey), ve.info.glsl.c_str());
     ve.shader = d.compile(GL_VERTEX_SHADER, ve.info.glsl, err);
     if (!ve.shader) return false;
     vit = d.vs_cache.emplace(vkey, std::move(ve)).first;
@@ -1109,8 +1130,45 @@ bool GlBackend::draw(const RegFile& rf, const DrawBatch& b, u32 vp_generation, s
     gl.glDisable(GL_PRIMITIVE_RESTART);
     gl.glDrawArrays(hp.gl_mode, 0, static_cast<GLsizei>(b.vertex_count));
   }
+  if (debug_log_draw()) {
+    char line[1400];
+    int n = std::snprintf(line, sizeof line, "[rsx draw #%llu] prim=%u n=%u%s rt=", static_cast<unsigned long long>(d.draws), b.prim, b.vertex_count, b.indexed ? " idx" : "");
+    for (int i = 0; i < 4; ++i)
+      if (t.color[i]) n += std::snprintf(line + n, sizeof line - n, "[%d:%u:0x%X pitch %u fmt %u %ux%u] ", i, t.color[i]->location, t.color[i]->offset, t.color[i]->pitch, t.color[i]->fmt, t.color[i]->w, t.color[i]->h);
+    if (t.depth) n += std::snprintf(line + n, sizeof line - n, "z[0x%X fmt %u] ", t.depth->offset, t.depth->fmt);
+    n += std::snprintf(line + n, sizeof line - n, "vp.scale=%g,%g,%g off=%g,%g,%g scissor=0x%X,0x%X ", rf.getf(NV4097_SET_VIEWPORT_SCALE), rf.getf(NV4097_SET_VIEWPORT_SCALE + 4),
+                       rf.getf(NV4097_SET_VIEWPORT_SCALE + 8), rf.getf(NV4097_SET_VIEWPORT_OFFSET), rf.getf(NV4097_SET_VIEWPORT_OFFSET + 4),
+                       rf.getf(NV4097_SET_VIEWPORT_OFFSET + 8), rf.get(NV4097_SET_SCISSOR_HORIZONTAL), rf.get(NV4097_SET_SCISSOR_VERTICAL));
+    n += std::snprintf(line + n, sizeof line - n, "vs=%016llx fs=%016llx blend=%u(sf 0x%X df 0x%X eq 0x%X) cmask=0x%X ztest=%u(0x%X mask %u) atest=%u cull=%u ",
+                       static_cast<unsigned long long>(vkey), static_cast<unsigned long long>(fkey), rf.get(NV4097_SET_BLEND_ENABLE) & 1, rf.get(NV4097_SET_BLEND_FUNC_SFACTOR),
+                       rf.get(NV4097_SET_BLEND_FUNC_DFACTOR), rf.get(NV4097_SET_BLEND_EQUATION), rf.get(NV4097_SET_COLOR_MASK), rf.get(NV4097_SET_DEPTH_TEST_ENABLE) & 1,
+                       rf.get(NV4097_SET_DEPTH_FUNC), rf.get(NV4097_SET_DEPTH_MASK) & 1, rf.get(NV4097_SET_ALPHA_TEST_ENABLE) & 1, rf.get(NV4097_SET_CULL_FACE_ENABLE) & 1);
+    for (u32 i = 0; i < 16; ++i)
+      if ((fs.info.tex_used & (1u << i)) && n < static_cast<int>(sizeof line) - 120)
+        n += std::snprintf(line + n, sizeof line - n, "tex%u[%s fmt 0x%X %ux%u loc %u @0x%X pitch %u remap 0x%X] ", i, tex[i].enabled ? "on" : "OFF", tex[i].format, tex[i].width,
+                           tex[i].height, tex[i].location, tex[i].offset, tex[i].pitch, tex[i].remap);
+    std::fprintf(stderr, "%s\n", line);
+  }
   ++d.draws;
   return true;
+}
+
+void GlBackend::dump_surfaces(const std::string& dir, const std::string& tag) {
+  Impl& d = *d_;
+  for (auto& s : d.surfaces) {
+    if (s->depth || surface_color_is_float(s->fmt)) continue;
+    FramePixels f;
+    f.width = s->w;
+    f.height = s->h;
+    f.rgba.resize(static_cast<size_t>(s->w) * s->h * 4);
+    d.gl.glBindTexture(GL_TEXTURE_2D, s->tex);
+    d.gl.glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    d.gl.glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, f.rgba.data());
+    std::string err;
+    char name[256];
+    std::snprintf(name, sizeof name, "%s/%s_rt_%u_%X.png", dir.c_str(), tag.c_str(), s->location, s->offset);
+    write_png(name, f.width, f.height, f.rgba.data(), err);
+  }
 }
 
 void GlBackend::present(u32 location, u32 offset, u32 pitch, u32 width, u32 height, int win_w, int win_h) {
@@ -1211,6 +1269,8 @@ bool GlBackend::read_last_frame(FramePixels& out) {
   d.gl.glBindTexture(GL_TEXTURE_2D, d.frame_tex);
   d.gl.glPixelStorei(GL_PACK_ALIGNMENT, 1);
   d.gl.glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, out.rgba.data());
+  // Scan-out ignores the alpha channel (the display buffer is effectively X8R8G8B8): the frame is opaque.
+  for (size_t i = 3; i < out.rgba.size(); i += 4) out.rgba[i] = 255;
   return true;
 }
 

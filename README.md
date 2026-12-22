@@ -162,6 +162,10 @@ Occlusion queries return "visible"; zcull statistics return 0.
 and after each GPU transfer, because the memory model has no write hook: a CPU write to a texture between two draws of the same frame is not seen. The 1:1 mapping of row 0
 to the guest top row means the VP epilogue applies the viewport transform and no surface is flipped on upload/download. RSX CW maps to GL_CCW (the image is mirrored on the host).
 
+**Debugging aids** (environment, off by default): `PS3RT_RSX_LOG=draw,flip,shader` logs every draw (primitive, count, render targets, viewport, blend, masks, program hashes,
+bound textures), every flip, and the GLSL of each translated program; `PS3RT_RSX_TRACE=<n>` prints the first n FIFO methods; `PS3RT_RSX_DUMP=<dir>` (+ `PS3RT_RSX_DUMP_MAX`,
+`PS3RT_RSX_DUMP_EVERY`) writes the presented frame and every colour surface as PNG at each flip. The frame the RSX hands to the screenshot / PNG dump is opaque (scan-out ignores alpha).
+
 **Tests** (`ctest -R rsx`): `rsx_fifo` (decoder), `rsx_formats` (hand-computed pixel/vertex/texture decoding, Morton layout, DXT, half floats), `rsx_program` (microcode
 assembler -> GLSL structure), `rsx_ops` (71 shader operations executed on the GPU and compared with values computed by hand), `rsx_textures`, `rsx_gl` (clear, triangle,
 blend, depth, indexed, immediate, render-to-texture, write-back, semaphores, flip) and `rsx_sdl_present` (window orientation). The GL tests need an OpenGL 4.3 context

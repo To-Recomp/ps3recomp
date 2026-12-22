@@ -16,6 +16,7 @@
 
 #include "ps3rt/host.hpp"
 #include "ps3rt/memory.hpp"
+#include "png_writer.hpp"
 #include "rsx_fifo.hpp"
 #include "rsx_formats.hpp"
 #include "rsx_state.hpp"
@@ -219,6 +220,7 @@ struct RsxGpu::Impl : FifoMemory, FifoSink, GuestMem {
   void semaphore_release(u32 dma, u32 offset, u32 value);
   void semaphore_acquire(u32 value);
   void do_flip(u32 id);
+  void debug_flip(u32 id, const Display& d);
   void wait_vblank();
   // ------------------------------------------------------------ transfers
   void nv0039_notify();
@@ -533,6 +535,28 @@ void RsxGpu::Impl::wait_vblank() {
   clock_cv.wait_for(lk, std::chrono::milliseconds(100), [&] { return tick != t || stop.load(); });
 }
 
+// PS3RT_RSX_LOG=flip logs each flip; PS3RT_RSX_DUMP=<dir> writes the presented frame and every colour surface as PNG (first
+// PS3RT_RSX_DUMP_MAX flips, default 40). Debugging aids, never active by default.
+void RsxGpu::Impl::debug_flip(u32 id, const Display& d) {
+  static const char* log_env = std::getenv("PS3RT_RSX_LOG");
+  static const char* dump_dir = std::getenv("PS3RT_RSX_DUMP");
+  static const long dump_max = std::getenv("PS3RT_RSX_DUMP_MAX") ? std::atol(std::getenv("PS3RT_RSX_DUMP_MAX")) : 40;
+  if (log_env && std::strstr(log_env, "flip"))
+    std::fprintf(stderr, "[rsx flip #%llu] buffer %u offset 0x%X pitch %u %ux%u, draws so far %llu\n", static_cast<unsigned long long>(frames), id, d.offset, d.pitch, d.width,
+                 d.height, static_cast<unsigned long long>(draws.load()));
+  static const long dump_every = std::getenv("PS3RT_RSX_DUMP_EVERY") ? std::atol(std::getenv("PS3RT_RSX_DUMP_EVERY")) : 0;
+  if (dump_dir && (static_cast<long>(frames) < dump_max || (dump_every > 0 && static_cast<long>(frames) % dump_every == 0))) {
+    char tag[64];
+    std::snprintf(tag, sizeof tag, "flip%04llu_buf%u", static_cast<unsigned long long>(frames), id);
+    FramePixels f;
+    if (backend->read_last_frame(f)) {
+      std::string err;
+      write_png(std::string(dump_dir) + "/" + tag + "_display.png", f.width, f.height, f.rgba.data(), err);
+    }
+    backend->dump_surfaces(dump_dir, tag);
+  }
+}
+
 void RsxGpu::Impl::do_flip(u32 id) {
   if (id > 7 || !display[id].set) fatal("RSX: flip of display buffer %u that was never set with cellGcmSetDisplayBuffer", id);
   wait_vblank();
@@ -540,6 +564,7 @@ void RsxGpu::Impl::do_flip(u32 id) {
   int ww = 0, wh = 0;
   host->drawable_size(ww, wh);
   backend->present(0, d.offset, d.pitch, d.width, d.height, ww, wh);
+  debug_flip(id, d);
   host->swap();
   backend->frame_end();
   ++frames;

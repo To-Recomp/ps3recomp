@@ -66,6 +66,8 @@ class GlBackend {
   void invalidate_range(u32 location, u32 offset, u32 size);
   void frame_end() { ++frame_epoch_; }
   bool read_last_frame(FramePixels& out);
+  // Debug aid: writes every colour surface as <dir>/<tag>_rt_<location>_<offset>.png.
+  void dump_surfaces(const std::string& dir, const std::string& tag);
   // Test support: color surface contents as RGBA8, top row first. False when no such surface exists.
   bool read_color_surface(u32 location, u32 offset, FramePixels& out);
 

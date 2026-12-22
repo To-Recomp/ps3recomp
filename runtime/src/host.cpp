@@ -166,11 +166,13 @@ u64 monotonic_us() {
   return static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());
 }
 
+u64 system_time_us() { return monotonic_us() + 1000000; }
+
 u64 timebase_ticks() {
   static const auto t0 = std::chrono::steady_clock::now();
   const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
-  // ticks = ns * 79.8e6 / 1e9 computed without overflow for runs of years.
-  return static_cast<u64>(ns) / 1000 * 79 + static_cast<u64>(ns) / 1000 * 8 / 10 + (static_cast<u64>(ns) % 1000) * 798 / 10000;
+  const u64 n = static_cast<u64>(ns);
+  return n / 1000000000ull * kTimebaseFrequency + n % 1000000000ull * 798ull / 10000ull;
 }
 
 }  // namespace ps3rt

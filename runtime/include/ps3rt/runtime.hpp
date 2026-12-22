@@ -1,0 +1,134 @@
+// The run-time: one object owning guest memory, the kernel, the file system, the HLE registry and the dispatch table.
+#pragma once
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "ps3rt/abi.hpp"
+#include "ps3rt/gpu.hpp"
+#include "ps3rt/hle.hpp"
+#include "ps3rt/kernel.hpp"
+#include "ps3rt/memory.hpp"
+#include "ps3rt/module.hpp"
+#include "ps3rt/vfs.hpp"
+
+namespace ps3rt {
+
+struct Config {
+  std::string game_dir;       // PS3_GAME
+  std::string bdvd_dir;       // directory that contains PS3_GAME (guest /dev_bdvd)
+  std::string app_home_dir;   // guest /app_home (default: <PS3_GAME>/USRDIR)
+  std::string user_dir;       // per-user data: hdd0/, hdd1/, flash/ below it
+  bool headless = true;
+  bool log_hle = false;
+  bool trace_syscalls = false;
+  std::string nids_file;      // optional name list for log output
+  u32 video_width = 1280;
+  u32 video_height = 720;
+  s32 language = 1;           // CELL_SYSUTIL_LANG_ENGLISH_US
+  std::string nickname = "ps3rt";
+  std::string title_id;       // taken from PARAM.SFO when empty
+};
+
+// sys_process_param_t of the executable.
+struct ProcessParam {
+  u32 sdk_version = 0x00360001;
+  s32 primary_prio = 1000;
+  u32 primary_stacksize = 0x100000;
+  u32 malloc_pagesize = 0x100000;
+  bool present = false;
+};
+
+struct LoadedModule {
+  const PS3ModuleDesc* desc = nullptr;
+  ModuleImage image;
+  u32 id = 0;           // sys_prx module id (0 until loaded by the guest; the executable is always loaded)
+  bool mapped = false;
+  bool loaded = false;  // exports visible, imports resolved
+  bool started = false;
+  std::vector<bool> import_real;  // per import: resolved to a game module export (not HLE)
+};
+
+class Runtime {
+ public:
+  explicit Runtime(const Config& cfg);
+  ~Runtime();
+  Runtime(const Runtime&) = delete;
+  Runtime& operator=(const Runtime&) = delete;
+
+  // The runtime installed by the constructor (one per process).
+  static Runtime& get();
+  static Runtime* try_get();
+
+  Config cfg;
+  ProcessParam param;
+  Memory mem;
+  Vfs vfs;
+  Kernel kernel;
+  Dispatch dispatch;
+  Hle hle;
+  std::unique_ptr<Gpu> gpu;
+  struct Libs;  // library state (libs.hpp)
+  std::unique_ptr<Libs> libs;
+
+  // Maps the fixed regions, mounts the guest file systems, registers every HLE function. False + message on failure.
+  bool init(std::string& err);
+
+  // The translated program: module descriptors (ps3gen_modules) and the loader that maps their files.
+  void set_modules(const PS3ModuleDesc* const* mods, size_t count);
+  void set_module_mapper(ModuleMapper m) { mapper_ = std::move(m); }
+  std::vector<std::unique_ptr<LoadedModule>>& modules() { return modules_; }
+  LoadedModule* find_module_by_name(const std::string& name);
+  LoadedModule* find_module_by_path(const std::string& guest_path);
+  LoadedModule* find_module_by_id(u32 id);
+
+  // Maps a module (idempotent), resolves its imports and makes its exports visible; the guest asked for it (sys_prx_load_module)
+  // or it is the executable.
+  bool load_module(LoadedModule& m, std::string& err);
+  // Runs the module's start function on the calling guest thread.
+  s32 start_module(LoadedModule& m, PPCContext& ctx, u64 args, ea_t argp);
+
+  // Starts the executable on a new main guest thread (sys_process_param honoured) and blocks until the process exits.
+  // Returns the exit status given to sys_process_exit.
+  int run_main(const std::vector<std::string>& argv);
+
+  // Process exit: runs the exit hook, then terminates the process (a test replaces the handler to throw instead).
+  [[noreturn]] void exit_process(int status);
+  void set_exit_handler(std::function<void(int)> h) { exit_handler_ = std::move(h); }
+
+  // Host -> guest call on an auxiliary thread context (callbacks from the GPU, audio, timer threads).
+  u64 call_guest_async(ea_t opd, u64 a0 = 0, u64 a1 = 0, u64 a2 = 0, u64 a3 = 0);
+
+  // Registration of a game module's functions into the dispatch table.
+  void register_module_functions(const PS3ModuleDesc& d);
+
+  // sys_tty_write / console_write output, one call per write (default: stderr).
+  std::function<void(const std::string&)> tty_sink;
+
+  std::string game_title_id() const { return title_id_; }
+  void set_title_id(const std::string& t) { title_id_ = t; }
+  u64 syscall_count() const { return syscalls_.load(); }
+  std::atomic<u64>& syscall_counter() { return syscalls_; }
+
+ private:
+  bool resolve_imports(LoadedModule& m);
+  ModuleMapper mapper_;
+  std::vector<std::unique_ptr<LoadedModule>> modules_;
+  std::function<void(int)> exit_handler_;
+  std::string title_id_;
+  std::atomic<u64> syscalls_{0};
+  u32 next_module_id_ = 0x25;
+  std::mutex mod_m_;
+};
+
+inline Runtime& rt() { return Runtime::get(); }
+
+// Calls the guest function whose descriptor is at `opd` on `ctx` (the current guest thread) with up to 8 integer arguments and
+// returns r3. r2 and lr are preserved. Usable from an HLE function (e.g. a callback from cellSysutilCheckCallback).
+u64 call_guest(PPCContext& ctx, ea_t opd, u64 a0 = 0, u64 a1 = 0, u64 a2 = 0, u64 a3 = 0, u64 a4 = 0, u64 a5 = 0, u64 a6 = 0, u64 a7 = 0);
+
+// Every syscall name known by number ("" when unused).
+const char* syscall_name(u32 number);
+
+}  // namespace ps3rt

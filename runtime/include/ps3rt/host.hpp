@@ -47,15 +47,17 @@ class HostThread {
   void join();
   void detach();
   bool joinable() const { return started_; }
+  struct Impl;
 
  private:
-  struct Impl;
   Impl* impl_ = nullptr;
   bool started_ = false;
 };
 
 // Microseconds on a monotonic clock since the first call (sys_time_get_system_time).
 u64 monotonic_us();
+// lv2 system time (sys_time_get_system_time): monotonic microseconds with a fixed non-zero origin.
+u64 system_time_us();
 // Time base ticks (79.8 MHz) derived from the monotonic clock.
 u64 timebase_ticks();
 constexpr u64 kTimebaseFrequency = 79800000;

@@ -1,5 +1,6 @@
 #include "ps3rt/host.hpp"
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
@@ -88,6 +89,10 @@ void fatal(const char* fmt, ...) {
 
 struct HostThread::Impl {
   std::function<void()> fn;
+  std::atomic<int> refs{2};  // the running thread and its owner; the last one out deletes
+  void release() {
+    if (refs.fetch_sub(1) == 1) delete this;
+  }
 #if defined(_WIN32)
   HANDLE h = nullptr;
 #else
@@ -100,12 +105,16 @@ namespace {
 unsigned __stdcall thread_main(void* p) {
   auto* impl = static_cast<HostThread::Impl*>(p);
   impl->fn();
+  impl->fn = nullptr;  // release what the closure holds before the owner may have gone
+  impl->release();
   return 0;
 }
 #else
 void* thread_main(void* p) {
   auto* impl = static_cast<HostThread::Impl*>(p);
   impl->fn();
+  impl->fn = nullptr;
+  impl->release();
   return nullptr;
 }
 #endif
@@ -132,7 +141,6 @@ bool HostThread::start(std::function<void()> fn, std::size_t stack_size) {
   return started_;
 }
 
-// The Impl is leaked on purpose when the thread is detached (it runs the closure that owns it); it is small.
 void HostThread::join() {
   if (!started_) return;
 #if defined(_WIN32)
@@ -141,7 +149,7 @@ void HostThread::join() {
 #else
   pthread_join(impl_->t, nullptr);
 #endif
-  delete impl_;
+  impl_->release();
   impl_ = nullptr;
   started_ = false;
 }
@@ -153,6 +161,7 @@ void HostThread::detach() {
 #else
   pthread_detach(impl_->t);
 #endif
+  impl_->release();
   impl_ = nullptr;
   started_ = false;
 }

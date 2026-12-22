@@ -13,6 +13,24 @@ int main() {
     return 77;
   }
   GlHost* raw = host.get();
+  {  // probe the context: CI machines without a GPU hand out GL 1.x contexts that lack the 4.3 entry points
+    if (!raw->make_current(why)) {
+      std::printf("SKIP: no current OpenGL context (%s)\n", why.c_str());
+      return 77;
+    }
+    using GetString = const unsigned char* (*)(unsigned);
+    auto gs = reinterpret_cast<GetString>(raw->get_proc("glGetString"));
+    const char* ver = gs ? reinterpret_cast<const char*>(gs(0x1F02 /*GL_VERSION*/)) : nullptr;
+    int major = 0, minor = 0;
+    if (ver) std::sscanf(ver, "%d.%d", &major, &minor);
+    const bool ok43 = major > 4 || (major == 4 && minor >= 3);
+    const bool has_mask = raw->get_proc("glColorMaski") != nullptr;
+    raw->release_current();
+    if (!ok43 || !has_mask) {
+      std::printf("SKIP: the window context is OpenGL %s, 4.3 is required\n", ver ? ver : "(unknown)");
+      return 77;
+    }
+  }
   Memory mem;
   mem.map(kIo, kIoSize);
   mem.map(map::kRsxLocal, 0x01000000);

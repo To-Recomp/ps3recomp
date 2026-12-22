@@ -65,7 +65,20 @@ static std::vector<uint8_t> build_prx()
     };
     lib(S0 + 0x340, 0x1c, 0x8000, 1, 0, 0x2E0, 0x2E4);
     lib(S0 + 0x35C, 0x1c, 0x0001, 1, 0x2C0, 0x2E8, 0x2EC);
-    lib(S0 + 0x380, 0x2c, 0x0009, 1, 0x2C8, 0x2F0, 0x1100);
+    // syslib imports one function whose address the program takes (attribute 0x2000: a second array after the NIDs holds the
+    // head of its fixup chain) and one variable (its stub slot holds the head of the fixup chain)
+    lib(S0 + 0x380, 0x2c, 0x2009, 1, 0x2C8, 0x2F0, 0x1100);
+    p16(f, S0 + 0x380 + 8, 1); p32(f, S0 + 0x380 + 28, 0x2F8); p32(f, S0 + 0x380 + 32, 0x1110);
+    p32(f, S0 + 0x2F4, 0x1140);   // function fixup chain
+    p32(f, S0 + 0x2F8, 0x33333333);  // variable NID
+    p32(f, S1 + 0x110, 0x1180);   // variable stub slot: fixup chain
+    {
+        const uint32_t fchain[] = { 6, 0x11E0, 0, 4, 0x11E4, 0, 1, 0x11E8, 4, 0, 0, 0 };
+        const uint32_t vchain[] = { 1, 0x11C0, 0, 6, 0x11C4, 0, 4, 0x11C6, 8, 57, 0x11C8, 0, 0, 0, 0 };
+        for (size_t i = 0; i < sizeof fchain / 4; i++) p32(f, S1 + 0x140 + 4 * i, fchain[i]);
+        for (size_t i = 0; i < sizeof vchain / 4; i++) p32(f, S1 + 0x180 + 4 * i, vchain[i]);
+        p16(f, S1 + 0x1C8, 3);  // an LO_DS field keeps its two low bits
+    }
     // module info
     size_t mi = S0 + 0x3B0;
     p16(f, mi, 0); f[mi + 2] = 0; f[mi + 3] = 1; pstr(f, mi + 4, "TestMod");
@@ -115,7 +128,10 @@ int main()
     CHECK(m.parse_bytes(build_prx(), "TestMod", err));
     CHECK(m.is_prx() && m.module_name == "TestMod");
     CHECK(m.exports.size() == 2 && m.exports[0].library.empty() && m.exports[0].nid == 0xbc9a0086 && m.exports[1].library == "testlib");
-    CHECK(m.imports.size() == 1 && m.imports[0].library == "syslib" && m.imports[0].nid == 0x22222222 && m.imports[0].slot == 0x1100 && m.imports[0].stub == 0x154);
+    CHECK(m.imports.size() == 2 && m.imports[0].library == "syslib" && m.imports[0].nid == 0x22222222 && m.imports[0].slot == 0x1100 && m.imports[0].stub == 0x154);
+    CHECK(m.imports[0].refs == 0x1140 && !m.imports[0].is_var);
+    CHECK(m.imports[1].is_var && m.imports[1].nid == 0x33333333 && m.imports[1].slot == 0x1110 && m.imports[1].refs == 0x1180);
+    CHECK(m.import_refs(m.imports[0]).size() == 3 && m.import_refs(m.imports[1]).size() == 4);
     CHECK(m.relocs.size() == 10);
 
     const uint32_t base = 0x01000000;
@@ -126,6 +142,23 @@ int main()
     CHECK((word(base + 0x158) & 0xFFFF) == 0x0100);    // ADDR16_HI of base + 0x1100
     CHECK((word(base + 0x15C) & 0xFFFF) == 0x1100);    // ADDR16_LO
     CHECK(word(base + 0x1100) == base + 0x154 && word(base + 0x1204) == base + 0x9000);
+
+    // Import fixups (not in the PRX relocation segment): a function descriptor / variable address patched into code and data
+    {
+        const uint32_t opd = 0x02345678, var = 0x0123ABCD;
+        const bool ok = m.patch_import(img, m.imports[0], opd) && m.patch_import(img, m.imports[1], var);
+        CHECK(ok);
+        for (const std::string& e : img.errors) std::printf("  patch error: %s\n", e.c_str());
+        const uint8_t* d = &img.mem[0];
+        auto h16 = [&](uint32_t a) { return uint32_t(d[a - base]) << 8 | d[a - base + 1]; };
+        CHECK(h16(base + 0x11E0) == 0x0234);               // ADDR16_HA of 0x02345678 (bit 15 of the low half clear)
+        CHECK(h16(base + 0x11E4) == 0x5678);               // ADDR16_LO
+        CHECK(word(base + 0x11E8) == opd + 4);             // ADDR32 with an addend
+        CHECK(word(base + 0x11C0) == var);
+        CHECK(h16(base + 0x11C4) == 0x0124);               // HA: 0x0123ABCD rounds up
+        CHECK(h16(base + 0x11C6) == uint16_t(var + 8));    // LO with an addend
+        CHECK(h16(base + 0x11C8) == 0xABCF);               // LO_DS: bits 2..15 of the address, the field's low two bits kept
+    }
 
     Analysis A = analyse(m, img);
     CHECK(A.toc == base + 0x9000);

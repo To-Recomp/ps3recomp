@@ -161,6 +161,8 @@ static bool collect_imports(Module& m, std::string& err)
                 err = "import table of '" + e.name + "' is outside the file";
                 return false;
             }
+            if (e.attributes & kRefsFlag)
+                m.read32(e.nids + 4 * (e.num_func + i), x.refs);
             m.imports.push_back(x);
         }
         for (unsigned i = 0; i < e.num_var; i++)
@@ -175,6 +177,7 @@ static bool collect_imports(Module& m, std::string& err)
                 return false;
             }
             m.read32(x.slot, x.stub);
+            x.refs = x.stub;
             m.imports.push_back(x);
         }
     }
@@ -447,6 +450,51 @@ Image Module::build_image(uint32_t base) const
         img.reloc_applied++;
     }
     return img;
+}
+
+std::vector<ImportRef> Module::import_refs(const Import& im) const
+{
+    std::vector<ImportRef> out;
+    if (!im.refs)
+        return out;
+    for (uint32_t a = im.refs;; a += 12)
+    {
+        ImportRef r;
+        if (!read32(a, r.type) || r.type == 0 || !read32(a + 4, r.addr) || !read32(a + 8, r.addend))
+            break;
+        out.push_back(r);
+    }
+    return out;
+}
+
+bool Module::patch_import(Image& img, const Import& im, uint32_t target) const
+{
+    const uint32_t bias = type == ET_EXEC ? 0 : img.base;
+    bool ok = true;
+    for (const ImportRef& r : import_refs(im))
+    {
+        const uint64_t at = uint64_t(bias) + r.addr;
+        if (at < img.base || at + (r.type == 1 ? 4 : 2) > uint64_t(img.base) + img.size)
+        {
+            img.errors.push_back("import reference outside the image");
+            ok = false;
+            continue;
+        }
+        uint8_t* p = &img.mem[size_t(at - img.base)];
+        const uint32_t value = target + r.addend;
+        switch (r.type)
+        {
+        case 1: put32(p, value); break;
+        case 4: put16(p, uint16_t(value)); break;
+        case 5: put16(p, uint16_t(value >> 16)); break;
+        case 6: put16(p, uint16_t((value >> 16) + ((value & 0x8000) ? 1 : 0))); break;
+        case 57: put16(p, uint16_t((be16(p) & 3) | (value & 0xFFFC))); break;
+        default:
+            img.errors.push_back("unknown import reference type " + std::to_string(r.type));
+            ok = false;
+        }
+    }
+    return ok;
 }
 
 uint32_t Module::entry_opd() const

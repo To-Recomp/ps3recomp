@@ -88,6 +88,7 @@ bool map_module(const PS3ModuleDesc& d, const std::string& game_dir, Memory& mem
     mi.nid = i.nid;
     mi.stub_slot = bias + i.slot;
     mi.is_variable = i.is_var;
+    for (const auto& r : mod.import_refs(i)) mi.refs.push_back({bias + r.addr, r.type, r.addend});
     out.imports.push_back(mi);
   }
   for (const auto& e : mod.exports) {

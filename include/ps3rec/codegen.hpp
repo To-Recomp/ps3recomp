@@ -74,6 +74,9 @@ struct GenReport
 {
     std::vector<ModuleReport> modules;
     std::map<std::pair<std::string, uint32_t>, ImportUse> imports; // (library, nid)
+    // Imports (variables, functions whose address is taken) no game module exports: number of code references (ADDR16_LO/HA)
+    // left unpatched, by (library, nid).
+    std::map<std::pair<std::string, uint32_t>, unsigned> unresolved_import_code_refs;
 };
 
 bool generate(const GenOptions& opt, GenReport& report, std::string& err);

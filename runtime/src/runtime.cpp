@@ -253,12 +253,28 @@ bool Runtime::resolve_imports(LoadedModule& m) {
         }
       if (found) break;
     }
+    ea_t target;
     if (found) {
-      mem.w32(imp.stub_slot, found->addr);
+      target = found->addr;
     } else if (imp.is_variable) {
-      mem.w32(imp.stub_slot, hle.resolve_variable(imp.library, imp.nid));
+      target = hle.resolve_variable(imp.library, imp.nid);
     } else {
-      mem.w32(imp.stub_slot, hle.resolve_function(imp.library, imp.nid));
+      target = hle.resolve_function(imp.library, imp.nid);
+    }
+    mem.w32(imp.stub_slot, target);
+    // A variable (or an imported function whose address is taken) is reached through fields of the code and data that hold its
+    // address: patch them as lv2 does when it binds the import (ps3-gen patched the translated code the same way for imports that a
+    // game module exports).
+    for (const ModImportRef& r : imp.refs) {
+      const u32 value = target + r.addend;
+      switch (r.type) {
+        case 1: mem.w32(r.addr, value); break;
+        case 4: mem.w16(r.addr, static_cast<u16>(value)); break;
+        case 5: mem.w16(r.addr, static_cast<u16>(value >> 16)); break;
+        case 6: mem.w16(r.addr, static_cast<u16>((value >> 16) + ((value & 0x8000) ? 1 : 0))); break;
+        case 57: mem.w16(r.addr, static_cast<u16>((mem.r16(r.addr) & 3) | (value & 0xFFFC))); break;
+        default: fatal("module import %s NID 0x%08x: unknown import reference type %u", imp.library.c_str(), imp.nid, r.type);
+      }
     }
   }
   return true;
@@ -446,8 +462,11 @@ void ps3rt_call_indirect(PPCContext& ctx, uint8_t* base, uint32_t ea) {
   Runtime& R = Runtime::get();
   PPCFunc* fn = R.dispatch.get(ea);
   if (PS3RT_UNLIKELY(!fn))
-    fatal("no function at 0x%08x (called from lr=0x%llx, r2=0x%llx, thread 0x%x)", ea, static_cast<unsigned long long>(ctx.lr),
-          static_cast<unsigned long long>(ctx.r[2].u64), ctx.thread_id);
+    fatal("no function at 0x%08x (called from lr=0x%llx, r2=0x%llx, thread 0x%x; r3..r8 = 0x%llx 0x%llx 0x%llx 0x%llx 0x%llx 0x%llx)", ea,
+          static_cast<unsigned long long>(ctx.lr), static_cast<unsigned long long>(ctx.r[2].u64), ctx.thread_id,
+          static_cast<unsigned long long>(ctx.r[3].u64), static_cast<unsigned long long>(ctx.r[4].u64),
+          static_cast<unsigned long long>(ctx.r[5].u64), static_cast<unsigned long long>(ctx.r[6].u64),
+          static_cast<unsigned long long>(ctx.r[7].u64), static_cast<unsigned long long>(ctx.r[8].u64));
   if (ea >= Hle::kEntryBase && ea < Hle::kEntryBase + Hle::kEntrySize) {
     HleEntry* e = R.hle.by_entry(ea);
     ctx.user[3] = reinterpret_cast<u64>(e);

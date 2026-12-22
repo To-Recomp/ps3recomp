@@ -107,6 +107,8 @@ static bool fake_mapper(const PS3ModuleDesc& d, const std::string&, Memory& mem,
     mem.write_cstr(kPath, "/dev_bdvd/PS3_GAME/USRDIR/MODULE/B.prx");
     imp("sysPrxForUser", "sys_time_get_system_time", kSlotTime);
     imp("B", "b_add", kSlotBadd);
+    // the program takes the address of b_add: fields the loader patches with the descriptor address when it binds the import
+    out.imports.back().refs = {{0x1F200, 1, 0}, {0x1F204, 6, 0}, {0x1F206, 4, 0}};
     imp("sysPrxForUser", "sys_process_exit", kSlotExit);
     imp("sysPrxForUser", "sys_ppu_thread_create", kSlotTcreate);
     imp("sysPrxForUser", "sys_prx_load_module", kSlotLoad);
@@ -153,6 +155,9 @@ int main() {
   CHECK_EQ(m.r32(0x1F100), 0xB00Bu);        // module_start ran
   CHECK_EQ(m.r32(kOut + 0x10), 1u);         // the import of b_add was rebound when B was loaded
   CHECK_EQ(m.r32(kSlotBadd), 0x108000u);    // to the descriptor of the export, not an HLE entry
+  CHECK_EQ(m.r32(0x1F200), 0x108000u);      // address-taken references of the import: ADDR32
+  CHECK_EQ(m.r16(0x1F204), 0x0011u);        // ADDR16_HA (the low half 0x8000 rounds the high half up)
+  CHECK_EQ(m.r16(0x1F206), 0x8000u);        // ADDR16_LO
   CHECK_EQ(m.r32(kOut + 0x14), 0x5003u);    // b_add(1, 2) + TOC 0x5000 of B: r2 came from the descriptor
   CHECK_EQ(m.r32(kOut + 0x18), 0u);         // sys_ppu_thread_create
   CHECK_EQ(m.r64(kJoin), 10ull);            // the thread returned 5 * 2

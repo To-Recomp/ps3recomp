@@ -267,7 +267,7 @@ bool generate(const GenOptions& opt, GenReport& report, std::string& err)
             }
     }
 
-    // 3. images and analysis
+    // 3. images, variable imports, analysis
     for (auto& lm : mods)
     {
         lm.image = lm.mod.build_image(lm.base);
@@ -276,8 +276,42 @@ bool generate(const GenOptions& opt, GenReport& report, std::string& err)
             err = lm.mod.name + ": " + lm.image.errors[0];
             return false;
         }
-        lm.analysis = analyse(lm.mod, lm.image);
     }
+    // Imported variables (libc tables, ...) and imported functions whose address the program takes are patched into the code and
+    // data that reference them by the loader when it binds the import, not by the PRX relocations. The translated code embeds
+    // those immediates, so patch before translating. An import that no game module exports is bound by the run-time to an HLE
+    // block or descriptor; the code references to it cannot be translated (reported as a warning).
+    {
+        // (nid, is_var) -> library -> absolute address of the variable / function descriptor
+        std::map<std::pair<uint32_t, bool>, std::map<std::string, uint32_t>> exported;
+        for (auto& lm : mods)
+            for (const Export& e : lm.mod.exports)
+                if (!e.library.empty())
+                    exported[{ e.nid, e.is_var }][e.library] = (lm.mod.is_prx() ? lm.base : 0) + e.addr;
+        for (auto& lm : mods)
+            for (const Import& im : lm.mod.imports)
+            {
+                if (!im.refs)
+                    continue;
+                auto it = exported.find({ im.nid, im.is_var });
+                if (it == exported.end())
+                {
+                    for (const ImportRef& r : lm.mod.import_refs(im))
+                        if (r.type != 1)
+                            report.unresolved_import_code_refs[{ im.library, im.nid }]++;
+                    continue;
+                }
+                auto lib = it->second.find(im.library);
+                const uint32_t addr = lib != it->second.end() ? lib->second : it->second.begin()->second;
+                if (!lm.mod.patch_import(lm.image, im, addr))
+                {
+                    err = lm.mod.name + ": " + lm.image.errors.back();
+                    return false;
+                }
+            }
+    }
+    for (auto& lm : mods)
+        lm.analysis = analyse(lm.mod, lm.image);
 
     // 4. linkage report: which imports are exported by a game module, which have SDK names
     std::map<std::pair<std::string, uint32_t>, std::string> game_exports;

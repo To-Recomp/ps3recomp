@@ -46,6 +46,9 @@ int main(int argc, char** argv)
         return 1;
     }
     std::fputs(format_report(rep).c_str(), stdout);
+    for (auto& [key, n] : rep.unresolved_import_code_refs)
+        std::printf("warning: import %s 0x%08x is not exported by a game module: %u code references stay unpatched\n", key.first.c_str(),
+                    key.second, n);
     if (imports || opt.analyse_only)
     {
         size_t total = 0, named = 0, in_game = 0, unresolved = 0;
@@ -78,6 +81,7 @@ int main(int argc, char** argv)
         std::printf("\nimports: %zu distinct (library, NID): %zu with an SDK name, %zu exported by a game module, %zu unresolved\n", total, named, in_game, unresolved);
         std::fputs(unresolved_list.c_str(), stdout);
         std::printf("\nSPU / GPU relevant imports:\n%s", gpu_spu.c_str());
+
     }
     return 0;
 }

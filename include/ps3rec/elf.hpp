@@ -55,8 +55,21 @@ struct Import
     std::string library;
     uint32_t nid = 0;
     uint32_t slot = 0;   // link address of the 4-byte slot the loader fills with a descriptor address
-    uint32_t stub = 0;   // content of the slot in the file: the link address of the import call stub code (0 for variables)
+    uint32_t stub = 0;   // content of the slot in the file: link address of the import call stub code (function) or of the
+                         // fixup chain of the variable
+    uint32_t refs = 0;   // link address of the fixup chain (see Module::import_refs): a variable's slot content; for a function
+                         // only in a library whose attributes carry 0x2000 (second NID array); 0 = none
     bool is_var = false;
+};
+
+// One fixup of an import: the loader writes the address of the variable (the OPD address of a function) plus `addend` into the
+// field at `addr` (a R_PPC64_ADDR32 / ADDR16_LO / ADDR16_HA field of code or data). A function has such fixups where the program
+// takes the address of an imported function.
+struct ImportRef
+{
+    uint32_t addr = 0;   // link address of the patched field
+    uint32_t type = 0;   // R_PPC64_* number (1, 4, 5, 6, 57)
+    uint32_t addend = 0;
 };
 
 struct Reloc
@@ -110,6 +123,13 @@ public:
     uint32_t extent() const;
     // Place segments at base + vaddr (ET_EXEC: base must be 0; vaddr are absolute) and apply the PRX relocations.
     Image build_image(uint32_t base) const;
+
+    // The fixup chain of an import (records {type, addr, addend} up to a zero type in the file data). These references are not in
+    // the PRX relocation segment: lv2 patches them when it binds the import.
+    std::vector<ImportRef> import_refs(const Import& im) const;
+    // Patches every reference of the import `im` in `img` so that it designates `target` (variable address or function OPD
+    // address). Returns false (and appends to img.errors) on an unknown fixup type or a reference outside the image.
+    bool patch_import(Image& img, const Import& im, uint32_t target) const;
 
     // Link address -> file offset or -1 when the address is not backed by file data.
     int64_t vaddr_to_offset(uint32_t vaddr) const;

@@ -2,6 +2,7 @@
 // operations behind sys_fs_* and cellFs*. All methods return CELL_* error codes (as u32, 0 = OK) and are thread safe.
 #pragma once
 #include <cstdio>
+#include <functional>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -49,6 +50,11 @@ class Vfs {
   // existing components. Empty optional when no mount covers the path. `read_only` is set from the mount.
   bool resolve(const std::string& guest, std::filesystem::path& host, bool* read_only = nullptr) const;
 
+  // Consulted when a resolved path does not exist: may name another host file (used to present a decrypted X.prx where the game
+  // looks for the encrypted X.SPRX). Return false for no alias.
+  using Fallback = std::function<bool(const std::string& guest, std::filesystem::path& host)>;
+  void set_fallback(Fallback f);
+
   u32 open(const std::string& path, u32 flags, u32* fd);
   u32 close(u32 fd);
   u32 read(u32 fd, void* buf, u64 n, u64* nread);
@@ -90,6 +96,7 @@ class Vfs {
   const Mount* find_mount(const std::string& norm) const;
 
   mutable std::mutex m_;
+  Fallback fallback_;
   std::vector<Mount> mounts_;
   std::map<u32, std::shared_ptr<File>> files_;
   std::map<u32, std::shared_ptr<Dir>> dirs_;

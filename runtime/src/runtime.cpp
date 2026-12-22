@@ -68,6 +68,16 @@ bool Runtime::init(std::string& err) {
   vfs.mount("/dev_usb000", fs::path(cfg.user_dir) / "usb000", false);
   vfs.mount("/host_root", fs::path(cfg.user_dir) / "hdd1", false);  // some titles probe it; it stays inside the user dir
 
+  // The game looks for X.SPRX (encrypted on the disc); the player supplies the plain X.prx of a translated module.
+  vfs.set_fallback([this](const std::string& guest, fs::path& host) {
+    const std::string base = basename_of(guest);
+    const size_t dot = base.rfind('.');
+    if (dot == std::string::npos || lower(base.substr(dot)) != ".sprx") return false;
+    LoadedModule* m = find_module_by_name(base.substr(0, dot));
+    if (!m) return false;
+    host = fs::path(cfg.game_dir) / m->desc->file;
+    return true;
+  });
   register_libs(*this);
   register_syscalls_process(*this);
   register_syscalls_sync(*this);
@@ -99,10 +109,15 @@ LoadedModule* Runtime::find_module_by_name(const std::string& name) {
 }
 
 LoadedModule* Runtime::find_module_by_path(const std::string& guest_path) {
-  const std::string want = lower(basename_of(guest_path));
+  auto stem = [](const std::string& p) {  // file name without extension, lower case: X.SPRX, x.prx and x all name module X
+    std::string b = lower(basename_of(p));
+    const size_t d = b.rfind('.');
+    return d == std::string::npos ? b : b.substr(0, d);
+  };
+  const std::string want = stem(guest_path);
   std::lock_guard<std::mutex> lk(mod_m_);
   for (auto& m : modules_)
-    if (lower(basename_of(m->desc->file)) == want) return m.get();
+    if (stem(m->desc->file) == want) return m.get();
   return nullptr;
 }
 
@@ -254,7 +269,16 @@ int Runtime::run_main(const std::vector<std::string>& argv) {
   t->arg0 = argv.size();
   t->arg1 = argv_ea;
   t->initial_sp = sp;
-  t->ctx->r[5].u64 = envp_ea;  // the thread body only sets r3 (argc) and r4 (argv)
+  // Registers at process start (as the loader gives them): r3 argc, r4 argv, r5 envp, r6 envc, r7 main thread id, r8..r10 TLS image
+  // address / file size / memory size, r12 malloc page size. The thread body only sets r3 and r4.
+  PPCContext& pc = *t->ctx;
+  pc.r[5].u64 = envp_ea;
+  pc.r[6].u64 = 0;
+  pc.r[7].u64 = t->id;
+  pc.r[8].u64 = exe->image.tls_addr;
+  pc.r[9].u64 = exe->image.tls_filesz;
+  pc.r[10].u64 = exe->image.tls_memsz;
+  pc.r[12].u64 = param.malloc_pagesize;
   if (kernel.start_thread(t->id) != 0) {
     log(LogLevel::Error, "cannot start the main thread");
     return 2;

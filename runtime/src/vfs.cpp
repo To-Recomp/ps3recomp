@@ -111,6 +111,11 @@ void Vfs::mount(const std::string& prefix, const fs::path& host, bool ro) {
   mounts_.erase(std::remove_if(mounts_.begin(), mounts_.end(), [&](const Mount& m) { return m.prefix == np; }), mounts_.end());
   mounts_.push_back({np, host, ro});
 }
+void Vfs::set_fallback(Fallback f) {
+  std::lock_guard<std::mutex> lk(m_);
+  fallback_ = std::move(f);
+}
+
 void Vfs::unmount(const std::string& prefix) {
   std::lock_guard<std::mutex> lk(m_);
   const std::string np = normalize(prefix);
@@ -167,6 +172,16 @@ bool Vfs::resolve(const std::string& guest, fs::path& host, bool* ro) const {
       }
     }
     cur = cand;
+  }
+  std::error_code ec2;
+  if (!fs::exists(cur, ec2)) {
+    Fallback fb;
+    {
+      std::lock_guard<std::mutex> lk(m_);
+      fb = fallback_;
+    }
+    fs::path alt;
+    if (fb && fb(guest, alt) && fs::exists(alt, ec2)) cur = alt;
   }
   host = cur;
   if (ro) *ro = readonly;

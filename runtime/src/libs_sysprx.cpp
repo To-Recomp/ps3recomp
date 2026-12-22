@@ -277,6 +277,37 @@ void add_sc_wrapper(Hle& h, const char* lib, const char* name) {
   h.by_nid(nid_of(name))->aux = reinterpret_cast<void*>(fn);
 }
 
+// ---- sys_fs library (cellFs*): the same bodies as the syscalls ----
+
+u64 cellFsOpen(Args& a) { return sc_fs_open(a); }
+u64 cellFsSdataOpen(Args& a) { return sc_fs_open(a); }  // SDATA wrapping is not applied: the file is read as it is
+u64 cellFsRead(Args& a) { return sc_fs_read(a); }
+u64 cellFsWrite(Args& a) { return sc_fs_write(a); }
+u64 cellFsClose(Args& a) { return sc_fs_close(a); }
+u64 cellFsOpendir(Args& a) { return sc_fs_opendir(a); }
+u64 cellFsReaddir(Args& a) { return sc_fs_readdir(a); }
+u64 cellFsClosedir(Args& a) { return sc_fs_closedir(a); }
+u64 cellFsStat(Args& a) { return sc_fs_stat(a); }
+u64 cellFsFstat(Args& a) { return sc_fs_fstat(a); }
+u64 cellFsMkdir(Args& a) { return sc_fs_mkdir(a); }
+u64 cellFsRmdir(Args& a) { return sc_fs_rmdir(a); }
+u64 cellFsUnlink(Args& a) { return sc_fs_unlink(a); }
+u64 cellFsRename(Args& a) { return sc_fs_rename(a); }
+u64 cellFsLseek(Args& a) { return sc_fs_lseek(a); }
+u64 cellFsFsync(Args& a) { return sc_fs_fsync(a); }
+u64 cellFsFtruncate(Args& a) { return sc_fs_ftruncate(a); }
+u64 cellFsTruncate(Args& a) { return sc_fs_truncate(a); }
+u64 cellFsGetFreeSize(Args& a) {
+  // (path, u32* block_size, u64* free_block_count)
+  if (!a.ptr(1) || !a.ptr(2) || !a.mem.is_mapped(a.ptr(1), 4) || !a.mem.is_mapped(a.ptr(2), 8)) return R(CELL_EFAULT);
+  u64 f = 0, t = 0;
+  const u32 r = RT().vfs.disk_free(a.mem.read_cstr(a.ptr(0), 1024), &f, &t);
+  if (r != CELL_OK) return R(r);
+  a.mem.w32(a.ptr(1), 4096);
+  a.mem.w64(a.ptr(2), f / 4096);
+  return R(CELL_OK);
+}
+
 }  // namespace
 
 void register_lib_sysprx(Runtime& r) {
@@ -341,6 +372,15 @@ void register_lib_sysprx(Runtime& r) {
         "sys_time_get_timezone", "sys_time_get_rtc", "sys_ss_random_number_generator"})
     add_sc_wrapper(h, L1, n);
   add_sc_wrapper(h, L1, "sys_tty_write");
+
+  const char* FS = "sys_fs";
+  HLE_ADD(h, FS, cellFsOpen); HLE_ADD(h, FS, cellFsSdataOpen); HLE_ADD(h, FS, cellFsRead); HLE_ADD(h, FS, cellFsWrite);
+  HLE_ADD(h, FS, cellFsClose); HLE_ADD(h, FS, cellFsOpendir); HLE_ADD(h, FS, cellFsReaddir); HLE_ADD(h, FS, cellFsClosedir);
+  HLE_ADD(h, FS, cellFsStat); HLE_ADD(h, FS, cellFsFstat); HLE_ADD(h, FS, cellFsMkdir); HLE_ADD(h, FS, cellFsRmdir);
+  HLE_ADD(h, FS, cellFsUnlink); HLE_ADD(h, FS, cellFsRename); HLE_ADD(h, FS, cellFsLseek); HLE_ADD(h, FS, cellFsFsync);
+  HLE_ADD(h, FS, cellFsFtruncate); HLE_ADD(h, FS, cellFsTruncate); HLE_ADD(h, FS, cellFsGetFreeSize);
+  for (const char* n : {"cellFsAioInit", "cellFsAioFinish", "cellFsAioRead", "cellFsAioWrite", "cellFsStReadInit", "cellFsStReadStart"})
+    h.add_abort(FS, n, "asynchronous / streaming file I/O is not implemented");
 }
 
 }  // namespace ps3rt

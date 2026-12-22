@@ -98,6 +98,7 @@ u64 sc_fs_stat(Args& a) {
   FsStat st;
   const u32 r = V().stat(path, &st);
   if (r == CELL_OK) put_stat(a.mem, a.ptr(1), st);
+  else if (Runtime::get().cfg.trace_syscalls || Runtime::get().cfg.log_hle) log(LogLevel::Info, "[fs] stat(%s) failed 0x%08x", path.c_str(), r);
   return C(r);
 }
 

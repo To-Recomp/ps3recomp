@@ -444,6 +444,28 @@ int main() {
     CHECK_EQ(static_cast<u32>(t.hle(x, "cellSyncQueueTryPop", q, out)), 0x8041010Au);
   }
 
+  // ---- cellSpurs event flag direction: the PPU sets PPU2SPU/ANY2ANY flags, waits on SPU2PPU/ANY2ANY flags ----
+  {
+    const ea_t raw = t.alloc(512), ef = (raw + 127) & ~127u;
+    const u32 dirs[4] = {0, 1, 2, 3};   // SPU2SPU SPU2PPU PPU2SPU ANY2ANY
+    const bool can_set[4] = {false, false, true, true};
+    for (int d = 0; d < 4; d++) {
+      CHECK_EQ(static_cast<u32>(t.hle(x, "_cellSpursEventFlagInitialize", 0x1000, 0, ef, 0, dirs[d])), 0u);
+      CHECK_EQ(static_cast<u32>(t.hle(x, "cellSpursEventFlagSet", ef, 1)), can_set[d] ? 0u : 0x80410909u);
+    }
+  }
+
+  // ---- cellSpursEventFlagSet records the events a waiting SPU task receives under the slot's own index (wait slot bit 0 <-> index 15) ----
+  {
+    const ea_t raw = t.alloc(512), ef = (raw + 127) & ~127u;
+    CHECK_EQ(static_cast<u32>(t.hle(x, "_cellSpursEventFlagInitialize", 0x1000, 0, ef, 0, 3)), 0u);   // ANY2ANY, clear mode AUTO
+    m.w16(ef + 8, 1);                 // usedSlots: slot bit 0
+    m.w16(ef + 16 + 2 * 15, 0xFFFF);  // waitMask[15] (bit 0 <-> index 15), mode OR (waitMode bit 0 = 0)
+    t.hle(x, "cellSpursEventFlagSet", ef, 0x0001);                        // the waiting task's taskset is unknown here: the call may report that
+    CHECK_EQ(m.r16(ef + 48 + 2 * 15), 1);                                 // pendingEvents[15] = relevant events
+    CHECK_EQ(m.r16(ef + 48 + 2 * 0), 0);
+  }
+
   // ---- cellRtc: 2000-01-01 00:00:00 is tick 63082281600000000 (730119 days since 0001-01-01) ----
   {
     const ea_t dt = t.alloc(16), tick = t.alloc(8), dt2 = t.alloc(16);

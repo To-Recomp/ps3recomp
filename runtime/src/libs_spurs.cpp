@@ -443,7 +443,8 @@ u64 cellSpursEventFlagSet(Args& a) {
   if (!ef) return E(CELL_SPURS_TASK_ERROR_NULL_POINTER);
   if (ef & 127) return E(CELL_SPURS_TASK_ERROR_ALIGN);
   const u8 dir = P(ef)[EF_direction];
-  if (dir != DIR_SPU2PPU && dir != DIR_ANY2ANY) return E(CELL_SPURS_TASK_ERROR_PERM);
+  // the PPU sets flags that SPU tasks wait on (the game's PPU2SPU flags); RPCS3 tests SPU2PPU here, which the game's own flag pairs contradict
+  if (dir != DIR_PPU2SPU && dir != DIR_ANY2ANY) return E(CELL_SPURS_TASK_ERROR_PERM);
   bool send = false;
   u8 ppu_slot = 0;
   u16 ppu_events = 0, pending_recv = 0, pending_events[16] = {};
@@ -468,7 +469,7 @@ u64 cellSpursEventFlagSet(Args& a) {
         if ((mask_i & ~rel) == 0 || (((wait_mode >> j) & 1) == 0 && rel != 0)) {
           to_clear |= rel;
           pending_recv |= static_cast<u16>(1u << j);
-          pending_events[j] = rel;
+          pending_events[i] = rel;   // indexed like the wait mask and the task id (slot bit j <-> index 15 - j); RPCS3 fills [j] and reads [i]
         }
       }
       slots >>= 1; i--; j++;

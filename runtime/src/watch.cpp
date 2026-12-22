@@ -129,11 +129,23 @@ bool watch_add(Runtime& rt, ea_t ea, u32 len) {
   return true;
 }
 
-bool watch_fault(u64 host_addr, bool is_write, bool write_known) {
+namespace {
+thread_local u64 t_step_page = 0;
+thread_local u32 t_step_ea = 0;
+thread_local bool t_step_log = false;
+}
+void watch_step_done() {
+  if (t_step_page) protect(t_step_page, true);
+  if (t_step_log && g_rt) std::fprintf(stderr, "[ps3rt WATCH]   guest 0x%08x now holds 0x%08x (words +0/+4: 0x%08x 0x%08x)\n", t_step_ea, g_rt->mem.r32(t_step_ea), g_rt->mem.r32(t_step_ea & ~3u), g_rt->mem.r32((t_step_ea & ~3u) + 4));
+  t_step_log = false;
+  t_step_page = 0;
+}
+
+int watch_fault(u64 host_addr, bool is_write, bool write_known) {
   Runtime* rt = g_rt;
-  if (!rt || g_watches.empty()) return false;
+  if (!rt || g_watches.empty()) return 0;
   const u64 base = reinterpret_cast<u64>(rt->mem.base());
-  if (host_addr - base >= Memory::kSize) return false;
+  if (host_addr - base >= Memory::kSize) return 0;
   const u32 ea = static_cast<u32>(host_addr - base);
   const u64 page = host_addr & ~static_cast<u64>(Memory::kPage - 1);
   bool in_page = false, hit = false;
@@ -142,16 +154,24 @@ bool watch_fault(u64 host_addr, bool is_write, bool write_known) {
     if (page >= p0 && page <= p1) in_page = true;
     if (ea >= w.ea && ea < w.ea + w.len) hit = true;
   }
-  if (!in_page) return false;
+  if (!in_page) return 0;
   if (hit && g_logged.fetch_add(1) < 64) {
     const std::string bt = guest_backtrace(rt->mem, current_guest_context());
     std::fprintf(stderr, "[ps3rt WATCH] %s at guest 0x%08x\n%s", write_known ? (is_write ? "write" : "read") : "access", ea, bt.c_str());
   }
-  // open the page; the helper thread arms it again shortly
   protect(page, false);
+#if defined(__x86_64__) || defined(_M_X64)
+  // exact: the caller single-steps this one instruction, then the page is armed again (no access is missed)
+  t_step_page = page;
+  t_step_ea = ea;
+  t_step_log = hit && write_known && is_write;
+  return 2;
+#else
+  // open the page; the helper thread arms it again shortly (accesses by other threads in that window are missed)
   std::unique_lock<std::mutex> lk(g_m, std::try_to_lock);
   if (lk.owns_lock()) g_open.push_back({page, std::chrono::steady_clock::now() + std::chrono::microseconds(500)});
-  return true;
+  return 1;
+#endif
 }
 
 }  // namespace ps3rt

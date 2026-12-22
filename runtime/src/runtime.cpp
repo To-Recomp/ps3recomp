@@ -37,10 +37,18 @@ std::string basename_of(const std::string& p) {
 #if defined(_WIN32)
 namespace {
 LONG WINAPI fault_filter(EXCEPTION_POINTERS* ep) {
+  if (ep->ExceptionRecord->ExceptionCode == EXCEPTION_SINGLE_STEP) {
+    watch_step_done();
+    ep->ContextRecord->EFlags &= ~0x100u;
+    return EXCEPTION_CONTINUE_EXECUTION;
+  }
   if (ep->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) return EXCEPTION_CONTINUE_SEARCH;
   Runtime* r = Runtime::try_get();
   const u64 addr = ep->ExceptionRecord->ExceptionInformation[1];
-  if (watch_fault(addr, ep->ExceptionRecord->ExceptionInformation[0] == 1, true)) return EXCEPTION_CONTINUE_EXECUTION;
+  if (const int w = watch_fault(addr, ep->ExceptionRecord->ExceptionInformation[0] == 1, true)) {
+    if (w == 2) ep->ContextRecord->EFlags |= 0x100;  // single-step this instruction
+    return EXCEPTION_CONTINUE_EXECUTION;
+  }
   const u64 base = r ? reinterpret_cast<u64>(r->mem.base()) : 0;
   PPCContext* c = current_guest_context();
   if (r && addr - base < Memory::kSize)
@@ -55,14 +63,26 @@ LONG WINAPI fault_filter(EXCEPTION_POINTERS* ep) {
 void install_fault_handler() { AddVectoredExceptionHandler(1, fault_filter); }
 #else
 namespace {
+#if defined(__linux__) && defined(__x86_64__)
+void trap_signal(int, siginfo_t*, void* uc) {
+  watch_step_done();
+  static_cast<ucontext_t*>(uc)->uc_mcontext.gregs[REG_EFL] &= ~0x100ull;
+}
+#endif
 void fault_signal(int sig, siginfo_t* si, void* uc) {
   Runtime* r = Runtime::try_get();
   const u64 addr = reinterpret_cast<u64>(si->si_addr);
 #if defined(__linux__) && defined(__x86_64__)
-  if (sig == SIGSEGV && watch_fault(addr, (static_cast<ucontext_t*>(uc)->uc_mcontext.gregs[REG_ERR] & 2) != 0, true)) return;
+  if (sig == SIGSEGV) {
+    ucontext_t* u = static_cast<ucontext_t*>(uc);
+    if (const int w = watch_fault(addr, (u->uc_mcontext.gregs[REG_ERR] & 2) != 0, true)) {
+      if (w == 2) u->uc_mcontext.gregs[REG_EFL] |= 0x100;  // single-step the faulting instruction
+      return;
+    }
+  }
 #else
   (void)uc;
-  if (sig == SIGSEGV && watch_fault(addr, false, false)) return;
+  if (sig == SIGSEGV && watch_fault(addr, false, false) == 1) return;
 #endif
   const u64 base = r ? reinterpret_cast<u64>(r->mem.base()) : 0;
   PPCContext* c = current_guest_context();
@@ -89,6 +109,14 @@ void install_fault_handler() {
   sigemptyset(&sa.sa_mask);
   sigaction(SIGSEGV, &sa, nullptr);
   sigaction(SIGBUS, &sa, nullptr);
+#if defined(__linux__) && defined(__x86_64__)
+  struct sigaction st;
+  std::memset(&st, 0, sizeof st);
+  st.sa_sigaction = trap_signal;
+  st.sa_flags = SA_SIGINFO | SA_NODEFER;
+  sigemptyset(&st.sa_mask);
+  sigaction(SIGTRAP, &st, nullptr);
+#endif
 }
 #endif
 

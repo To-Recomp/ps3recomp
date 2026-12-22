@@ -17,6 +17,9 @@ std::string trace_ring_dump(u32 max_entries);
 
 bool watch_add(Runtime& rt, ea_t ea, u32 len);
 // Called from the fault handlers; true when the fault was a watch hit (execution resumes).
-bool watch_fault(u64 host_addr, bool is_write, bool write_known);
+// Returns 0 (not a watch fault), 1 (handled, the page re-arms itself shortly) or 2 (handled: the caller must single-step the faulting
+// instruction, then call watch_step_done(), which re-arms the page; x86-64 only).
+int watch_fault(u64 host_addr, bool is_write, bool write_known);
+void watch_step_done();
 
 }  // namespace ps3rt

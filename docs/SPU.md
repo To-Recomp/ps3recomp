@@ -77,12 +77,26 @@ shipped images), the `_cellSpursTaskAttributeInitialize` argument list (inferred
 (one mutex) and SPU `putllc` (a PPU write landing between the SPU's compare and write is possible).
 Not implemented (fails loudly, naming the item): `dftsv`, non-default DP rounding in `fscrwr`, exit-code containers of tasks, `cellSpursGetSpuGuid`, raw SPUs, isolated SPUs.
 
-## 5. Open issues, in order of importance
+## 5. Real run (11 module program, `ps3-run --headless`, RSX GPU)
 
-1. **`CellSpursQueue` / `CellSpursLFQueue`**: init and attach succeed, `cellSpursQueuePushBody` / `_cellSpursLFQueuePushBody` abort with a message. The layout is shared with the SPU side queue code inside the
-   task images; it can be recovered by reading the pop code in the TLSYSTEM image (the `lqd`/`getllar` sequences on the queue line). TLSYSTEM's first task feed hits this.
-2. **cellSpursJq job queues** (used by MOVIESOUND for the movie decoder): create/destroy/sync succeed, pushes abort with a dump of the first 64 bytes of the job descriptor. The job descriptor, the job
-   binary format (raw SPU code or these ELFs) and the SPU-side job queue kernel must be reverse engineered from that dump and from the PPU wrapper at the push call sites.
-3. **Performance**: the interpreter executes the Sofdec image (MPEG decode) at roughly interpreter speed; if movies stutter the next step is a block translator or SIMD fast paths for the hot loops.
-4. `sys_spu_initialize` is PsRuntime's; its numbers (6 usable SPUs) match the slot count used here.
-5. SPURS kernel threads poll the taskset with a 1 ms timed wait in addition to `wake()`; a task signalled from an SPU (task library code) can take up to 1 ms to be seen.
+SPURS start-up, the TLSYSTEM LZMA taskset and its LFQueue now work end to end: the game creates the SPURS instance (5 SPUs), three tasksets (`SpursTasksetLZMA`, `SubTaskSkin`,
+`SubTaskAnimation`, 5 tasks each), pushes two jobs through `_cellSpursLFQueuePushBody` (the PPU side implements the cellSync LFQueue algorithm; the queue is ANY2ANY, whose list of waiting
+poppers lives in halfword 3 of the first quadword, derived from the pop code of the task image), the tasks wake, decompress and `cellSpursEventFlagWait` returns. The output of the first job
+was checked against an independent LZMA decoder (Python `lzma`, raw LZMA1 lc3 lp0 pb2): byte exact (64 KiB of font description data); the second job is 37944 zero bytes (68 byte stream), also exact.
+Facts that were needed to get there (all from the task images and RPCS3's documented structures): workload priority 1 is the highest (kernel uses 16 - priority); a task that polls must be
+preempted by a higher priority workload (POLL returns bit 1, the task then yields, context saved in `ls_pattern` block order, one block after the other); `CellSpursTaskAttribute2.eaContext` is a 64 bit field;
+`_cellSpursLFQueueInitialize` receives the SPURS instance with bit 0 set; `_cellSpursQueueInitialize` is `(spurs, taskset, queue, buffer, size, depth, direction)`.
+Stop point of the run: TLGRAPHIC (called from TLFONT font loading) passes an empty name to `fixed_string<>::assign`, which throws and aborts (`abort()` backtrace on the tty, then exit code 1).
+That is after SPURS use; the empty string is not a SPURS result (cause not found).
+`PS3RT_SPU_TRACE=1` prints every MFC command, putllc result, task syscall, dispatch and LFQueue push (very verbose).
+
+SPU interpreter throughput (synthetic integer/load/store loop, Release, one host thread): about 310 million SPU instructions per second. Not measured on the Sofdec image (the movie path is not reached).
+
+## 6. Open issues, in order of importance
+
+1. **cellSpursJq job queues** (MOVIESOUND, not reached yet): create/destroy/sync succeed, pushes abort with a dump of the first 64 bytes of the job. Format and the SPU side kernel are unknown.
+2. **`CellSpursQueue`** (SubTaskSkin / SubTaskAnimation work queues): init and attach succeed, `cellSpursQueuePushBody` aborts with a message. The layout is not the LFQueue one (the pop code of the TLGRAPHIC
+   image reads the direction at +0x1C and uses a different counter layout); it must be derived from `tlg` image function at LS 0x8838 before the first push.
+3. **Performance**: about 310 MIPS per SPU thread; the Sofdec decoder is untested. A block translator or SIMD paths are the next step if movies stutter.
+4. The abort in font loading (above).
+5. `sys_spu_initialize` is PsRuntime's. SPURS kernel threads poll with a 1 ms wait besides `wake()`.

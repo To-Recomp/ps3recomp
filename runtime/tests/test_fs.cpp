@@ -115,7 +115,7 @@ int main() {
   CHECK_EQ(static_cast<u32>(t.sc(x, "sys_fs_mkdir", t.str("/dev_bdvd/x"), 0777)), CELL_EROFS);
   CHECK_EQ(static_cast<u32>(t.sc(x, "sys_fs_unlink", t.str("/dev_bdvd/PS3_GAME/USRDIR/Data.PAK"))), CELL_EROFS);
 
-  // a bad buffer is a fault, not a crash
-  CHECK_EQ(static_cast<u32>(t.sc(x, "sys_fs_stat", t.str("/dev_hdd0/tmp"), 0x00000100)), CELL_EFAULT);
+  // a bad buffer is a fault, not a crash (0xA0000000 is outside every region the run-time maps; low addresses are mapped for the boot structures)
+  CHECK_EQ(static_cast<u32>(t.sc(x, "sys_fs_stat", t.str("/dev_hdd0/tmp"), 0xA0000000)), CELL_EFAULT);
   return TEST_RESULT();
 }

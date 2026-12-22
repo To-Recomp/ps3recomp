@@ -200,6 +200,12 @@ using GLDEBUGPROC = void(PS3RT_GLAPI*)(GLenum, GLenum, GLuint, GLenum, GLsizei, 
   GLFN(void, glBeginQuery, (GLenum, GLuint))                                                                                   \
   GLFN(void, glEndQuery, (GLenum))                                                                                             \
   GLFN(void, glGetQueryObjectuiv, (GLuint, GLenum, GLuint*))                                                                   \
+  GLFN(void, glGenSamplers, (GLsizei, GLuint*))                                                                                \
+  GLFN(void, glDeleteSamplers, (GLsizei, const GLuint*))                                                                       \
+  GLFN(void, glBindSampler, (GLuint, GLuint))                                                                                  \
+  GLFN(void, glSamplerParameteri, (GLuint, GLenum, GLint))                                                                     \
+  GLFN(void, glSamplerParameterf, (GLuint, GLenum, GLfloat))                                                                   \
+  GLFN(void, glSamplerParameterfv, (GLuint, GLenum, const GLfloat*))                                                           \
   GLFN(void, glDebugMessageCallback, (GLDEBUGPROC, const void*))
 
 struct Api {

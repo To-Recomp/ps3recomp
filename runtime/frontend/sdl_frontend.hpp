@@ -16,10 +16,13 @@ class SdlFrontend {
   void pump(ps3rt::Runtime& rt);
   void shutdown();
   SDL_Window* window() const { return window_; }
+  // True when the window was created with an OpenGL capable surface (the RSX renders into it).
+  bool gl_window() const { return gl_window_; }
 
  private:
   void update_pad(ps3rt::Runtime& rt);
   SDL_Window* window_ = nullptr;
+  bool gl_window_ = false;
   void* controller_ = nullptr;  // SDL_GameController*
   unsigned audio_dev_ = 0;
   bool sdl_up_ = false;

@@ -57,7 +57,8 @@ struct FpTranslateState {
   u32 tex_shadow = 0;           // mask of depth textures sampled with comparison
   u32 mrt_count = 1;
   bool flat_shading = false;
-  bool two_sided = false;
+  bool two_sided_diffuse = false;   // two sided lighting is on and the vertex program writes the back diffuse colour
+  bool two_sided_specular = false;  // ... and the back specular colour
   u32 texcoord_ctrl = 0;        // NV4097_SET_POINT_SPRITE_CONTROL / texcoord 2D mask bits as the guest set them (low 10 bits: point sprite)
 };
 struct FpTranslation {
@@ -67,6 +68,8 @@ struct FpTranslation {
   bool writes_depth = false;
   u32 literal_count = 0;
 };
+// Mask of the texture units the program samples (TEX/TXP/TXD/TXL/TXB), without translating it.
+u32 fragment_program_texture_mask(const FpProgram& prog);
 bool translate_fragment_program(const FpProgram& prog, const FpTranslateState& st, FpTranslation& out, std::string& err);
 
 // ---- vertex programs ----

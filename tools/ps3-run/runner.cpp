@@ -11,9 +11,12 @@
 #include "ps3rec/elf.hpp"
 #include "ps3rt/frontend.hpp"
 #include "ps3rt/runtime.hpp"
+#include "png_writer.hpp"
+#include "rsx_gpu.hpp"
 
 #if defined(PS3RT_SDL)
 #include "sdl_frontend.hpp"
+#include "sdl_gl_host.hpp"
 #endif
 
 namespace fs = std::filesystem;
@@ -28,7 +31,10 @@ void usage() {
                "  --app-home <dir>    guest /app_home (default <PS3_GAME>/USRDIR)\n"
                "  --user-dir <dir>    host directory of /dev_hdd0, /dev_hdd1, /dev_flash (default: per-user data dir, or $PS3RT_USER_DIR)\n"
                "  --headless          no window, no audio device, no controller (the guest still gets a connected, idle pad)\n"
-               "  --null-gpu          bring-up GPU: consumes the FIFO, completes flips at 60 Hz, draws nothing (default: abort on first RSX use)\n"
+               "  --gpu rsx|null      rsx: OpenGL RSX (default; a window when the SDL front end is built in, offscreen with --headless)\n"
+               "                      null: bring-up GPU, consumes the FIFO, completes flips at 60 Hz, draws nothing\n"
+               "  --null-gpu          same as --gpu null\n"
+               "  --screenshot S FILE after S seconds write the last presented frame to FILE (PNG)\n"
                "  --bringup-skip-spurs  cellSpursInitialize/Finalize succeed without SPU (bring-up only; later SPURS calls still abort)\n"
                "  --log-hle           log every library function call\n"
                "  --trace-syscalls    log every lv2 syscall and its result\n"
@@ -109,8 +115,9 @@ int ps3rt_run_main(int argc, char** argv) {
   Config cfg;
   cfg.headless = false;
   std::string game;
-  bool use_null_gpu = false, stats = false;
-  double exit_after = 0;
+  bool use_null_gpu = false, force_rsx = false, stats = false;
+  double exit_after = 0, screenshot_after = 0;
+  std::string screenshot_file;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     auto need = [&](const char* name) -> const char* {
@@ -125,6 +132,16 @@ int ps3rt_run_main(int argc, char** argv) {
     else if (a == "--user-dir") cfg.user_dir = need("--user-dir");
     else if (a == "--headless") cfg.headless = true;
     else if (a == "--null-gpu") use_null_gpu = true;
+    else if (a == "--gpu") {
+      const std::string g = need("--gpu");
+      if (g == "null") use_null_gpu = true;
+      else if (g == "rsx") force_rsx = true;
+      else { std::fprintf(stderr, "--gpu takes rsx or null\n"); return 2; }
+    }
+    else if (a == "--screenshot") {
+      screenshot_after = std::atof(need("--screenshot"));
+      screenshot_file = need("--screenshot");
+    }
     else if (a == "--bringup-skip-spurs") cfg.skip_spurs_init = true;
     else if (a == "--log-hle") cfg.log_hle = true;
     else if (a == "--trace-syscalls") cfg.trace_syscalls = true;
@@ -167,7 +184,44 @@ int ps3rt_run_main(int argc, char** argv) {
     std::fprintf(stderr, "ps3-run: %s\n", err.c_str());
     return 2;
   }
-  if (use_null_gpu) rt.gpu.reset(new NullGpu);
+
+#if defined(PS3RT_SDL)
+  // The window comes first: the RSX renders into it.
+  SdlFrontend fe;
+  bool have_fe = false;
+  if (want_window) {
+    have_fe = fe.init(rt);
+    if (!have_fe) std::fprintf(stderr, "ps3-run: SDL front end unavailable, running without a window\n");
+  }
+#endif
+  RsxGpu* rsx_gpu = nullptr;
+  if (use_null_gpu) {
+    rt.gpu.reset(new NullGpu);
+  } else {
+    std::unique_ptr<rsx::GlHost> host;
+    std::string why;
+#if defined(PS3RT_SDL)
+    if (have_fe && fe.gl_window()) host = make_sdl_window_gl_host(fe.window());
+#endif
+    if (!host) host = rsx::create_offscreen_host(why);
+#if defined(PS3RT_SDL)
+    if (!host) {
+      std::string why2;
+      host = make_sdl_offscreen_gl_host(why2);
+      if (!host) why += "; " + why2;
+    }
+#endif
+    if (host) {
+      auto g = std::make_unique<RsxGpu>(std::move(host));
+      rsx_gpu = g.get();
+      rt.gpu = std::move(g);
+    } else if (force_rsx) {
+      std::fprintf(stderr, "ps3-run: --gpu rsx: no OpenGL 4.3 context (%s)\n", why.c_str());
+      return 2;
+    } else {
+      std::fprintf(stderr, "ps3-run: no OpenGL 4.3 context (%s): the run stops at the first RSX use; --null-gpu bypasses the GPU\n", why.c_str());
+    }
+  }
   rt.set_modules(ps3gen_modules, ps3gen_module_count);
   rt.set_module_mapper(map_module);
 
@@ -211,19 +265,39 @@ int ps3rt_run_main(int argc, char** argv) {
       }
     });
   }
+  std::thread shot;
+  if (rsx_gpu && screenshot_after > 0 && !screenshot_file.empty()) {
+    shot = std::thread([&] {
+      const auto until = std::chrono::steady_clock::now() + std::chrono::duration<double>(screenshot_after);
+      while (!done && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+      for (int tries = 0; !done && tries < 150; ++tries) {
+        rsx::FramePixels f;
+        if (rsx_gpu->read_last_frame(f) && f.width) {
+          std::string err;
+          if (rsx::write_png(screenshot_file, f.width, f.height, f.rgba.data(), err))
+            std::fprintf(stderr, "[ps3rt] screenshot %ux%u written to %s (%llu frames presented, %llu draw calls)\n", f.width, f.height, screenshot_file.c_str(),
+                         static_cast<unsigned long long>(rsx_gpu->frames_presented()), static_cast<unsigned long long>(rsx_gpu->draw_calls()));
+          else
+            std::fprintf(stderr, "[ps3rt] screenshot failed: %s\n", err.c_str());
+          return;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+      }
+      std::fprintf(stderr, "[ps3rt] no frame was presented: no screenshot written\n");
+    });
+  }
 #if defined(PS3RT_SDL)
-  if (want_window) {
-    SdlFrontend fe;
-    if (fe.init(rt)) {
-      while (!done) fe.pump(rt);
-      fe.shutdown();
-    } else {
-      std::fprintf(stderr, "ps3-run: SDL front end unavailable, running without a window\n");
-    }
+  if (have_fe) {
+    while (!done) fe.pump(rt);
   }
 #endif
   guest.join();
+  if (shot.joinable()) shot.join();
   if (watchdog.joinable()) watchdog.join();
+  rt.gpu->shutdown();  // before the window goes away
+#if defined(PS3RT_SDL)
+  fe.shutdown();
+#endif
   if (stats) std::fprintf(stderr, "\n--- run report ---\n%s", rt.report().c_str());
   return code;
 }

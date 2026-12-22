@@ -7,6 +7,7 @@
 #include <cstdlib>
 
 #include "ps3rt/frontend.hpp"
+#include "sdl_gl_host.hpp"
 
 using namespace ps3rt;
 
@@ -24,8 +25,17 @@ bool SdlFrontend::init(Runtime& rt) {
     return false;
   }
   sdl_up_ = true;
+  // The RSX renders with OpenGL into this window; without an OpenGL capable video driver the window is created plain (null GPU only).
+  sdl_gl_set_attributes();
   window_ = SDL_CreateWindow("ps3rt", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, static_cast<int>(rt.cfg.video_width),
-                             static_cast<int>(rt.cfg.video_height), SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE);
+                             static_cast<int>(rt.cfg.video_height), SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_OPENGL);
+  if (window_) {
+    gl_window_ = true;
+  } else {
+    std::fprintf(stderr, "SDL_CreateWindow(OpenGL): %s; trying a window without OpenGL\n", SDL_GetError());
+    window_ = SDL_CreateWindow("ps3rt", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, static_cast<int>(rt.cfg.video_width),
+                               static_cast<int>(rt.cfg.video_height), SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE);
+  }
   if (!window_) {
     std::fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError());
     return false;

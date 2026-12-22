@@ -348,7 +348,7 @@ u32 surface_pixel_offset(bool swizzled, u32 x, u32 y, u32 w, u32 h, u32 pitch, u
 
 // ---- vertex attributes ----
 u32 vertex_attrib_bytes(u32 type, u32 size) {
-  if (size < 1 || size > 4) return type == VTX_CMP && size == 0 ? 0 : 0;
+  if (size < 1 || size > 4) return 0;
   switch (type) {
     case VTX_S1: case VTX_S32K: return 2 * size;
     case VTX_F: return 4 * size;

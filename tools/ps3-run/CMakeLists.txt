@@ -3,7 +3,7 @@
 # or, without one, with an empty module table that only prints how to translate and build a game.
 add_library(ps3rt_runner STATIC runner.cpp)
 target_include_directories(ps3rt_runner PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(ps3rt_runner PUBLIC ps3rt_runtime ps3rec)
+target_link_libraries(ps3rt_runner PUBLIC ps3rt_runtime ps3rec ps3rt_rsx)
 target_compile_definitions(ps3rt_runner PRIVATE PS3REC_CONFIG_DIR="${PROJECT_SOURCE_DIR}/config")
 ps3_warnings(ps3rt_runner)
 if(TARGET ps3rt_sdl)

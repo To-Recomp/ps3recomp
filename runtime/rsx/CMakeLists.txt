@@ -1,0 +1,23 @@
+# ps3rt_rsx: the RSX (GPU) implementation: FIFO, NV4097 state, shader translation and the OpenGL backend.
+file(GLOB PS3RT_RSX_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp)
+add_library(ps3rt_rsx STATIC ${PS3RT_RSX_SOURCES})
+target_include_directories(ps3rt_rsx PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(ps3rt_rsx PUBLIC ps3rt_runtime)
+if(UNIX AND NOT APPLE)
+  target_link_libraries(ps3rt_rsx PUBLIC ${CMAKE_DL_LIBS})
+endif()
+ps3_warnings(ps3rt_rsx)
+
+# Tests (tests/rsx_*.cpp). The GL tests need a context: they return 77 (CTest skip) and say why when none can be created.
+if(NOT DEFINED BUILD_TESTING OR BUILD_TESTING)
+  file(GLOB PS3RT_RSX_TESTS CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/tests/rsx_*.cpp)
+  foreach(t ${PS3RT_RSX_TESTS})
+    get_filename_component(tname ${t} NAME_WE)
+    add_executable(test_${tname} ${t})
+    target_link_libraries(test_${tname} PRIVATE ps3rt_rsx)
+    target_include_directories(test_${tname} PRIVATE ${PROJECT_SOURCE_DIR}/tests ${PROJECT_SOURCE_DIR}/runtime/tests ${PROJECT_SOURCE_DIR}/runtime/src)
+    ps3_warnings(test_${tname})
+    add_test(NAME ${tname} COMMAND test_${tname})
+    set_tests_properties(${tname} PROPERTIES SKIP_RETURN_CODE 77)
+  endforeach()
+endif()

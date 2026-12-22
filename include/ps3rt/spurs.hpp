@@ -5,6 +5,7 @@
 #pragma once
 #include <atomic>
 #include <condition_variable>
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -84,7 +85,33 @@ struct TasksetOps {
   void wr32(u32 ea, u32 v) const;
 };
 
+// A job queue (cellSpursJq): a FIFO of job descriptors executed one after the other by the SPUs that run its workload. A descriptor is the
+// CellSpursJobHeader (48 bytes) followed by the job's user data; the job binary is DMAed from header.eaBinary and run on the interpreter.
+struct SpursJob {
+  std::vector<u8> copy;  // descriptor bytes (CopyPush), or empty when the descriptor stays in guest memory
+  u32 ea = 0, size = 0;  // guest descriptor (Push)
+  u32 port = 0;
+};
+
+class SpursJobQueue {
+ public:
+  void push(SpursJob j);
+  bool pending();
+  bool pop(SpursJob& j);   // false when empty
+  void done(const SpursJob& j);
+  // Blocks until every job pushed through `port` (0 = all ports) has completed.
+  void wait_idle(u32 port, const std::function<bool()>& cancelled = {});
+  bool idle();
+  std::mutex m;
+  std::condition_variable cv;
+  std::deque<SpursJob> q;
+  std::map<u32, u32> outstanding;  // per port: pushed and not yet completed
+  u32 total = 0;
+  u32 jobs_done = 0;
+};
+
 struct SpursWorkload {
+  std::shared_ptr<SpursJobQueue> jq;  // set for job queue workloads (taskset = 0)
   u32 taskset = 0;
   u8 priority[8] = {};
   u32 min_contention = 1, max_contention = 8;
@@ -107,6 +134,7 @@ class SpursKernel {
   TasksetOps& ops() { return ops_; }
 
   // Registers a taskset as a workload (CellSpurs bookkeeping included). Returns the workload id in *wid.
+  s32 add_jobqueue_workload(std::shared_ptr<SpursJobQueue> jq, const u8 priority[8], u32 min_contention, u32 max_contention, const std::string& name, u32* wid);
   s32 add_taskset_workload(u32 taskset_ea, const u8 priority[8], u32 min_contention, u32 max_contention, const std::string& name, u32* wid);
   // Requests shutdown (state SHUTTING_DOWN); the workload is removed once all its tasks have exited.
   s32 shutdown_workload(u32 wid);
@@ -133,6 +161,9 @@ class SpursKernel {
   SpursWorkload* pick(u32 spu_num, u32 avoid);
   bool other_workload_wants(u32 spu_num, u32 wid);
   bool has_work(u32 taskset_ea);
+  bool has_work(const SpursWorkload& w);
+  s32 add_workload(u32 taskset_ea, std::shared_ptr<SpursJobQueue> jq, const u8 priority[8], u32 min_c, u32 max_c, const std::string& name, u32* wid);
+  void run_jobs(Spu& spu, Env& env, u32 spu_num, u32 wid);
   void run_taskset(Spu& spu, Env& env, u32 spu_num, u32 wid);
   void fatal(const std::string& m);
   u32 state_ea(u32 wid) const { return spurs_ea_ + spoff::wklState1 + wid; }

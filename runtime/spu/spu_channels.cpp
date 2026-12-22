@@ -412,6 +412,16 @@ bool dma_size_ok(u32 size, u32 lsa, u64 ea) {
 }
 }  // namespace
 
+void Spu::dump_pc_ring() const {
+  std::fprintf(stderr, "[spu %x] last pcs:", id);
+  for (u32 i = 0; i < 48; i++) std::fprintf(stderr, " %05x", ring_[(ring_i_ - 48 + i) & 255]);
+  std::fprintf(stderr, "\n");
+}
+
+void Spu::lswatch(bool write, u32 addr, u32 pc) {
+  if (addr >= lsw_lo_ && addr < lsw_hi_) std::fprintf(stderr, "[spu %x pc %05x] ls %s 0x%05x\n", id, pc, write ? "store" : "load ", addr);
+}
+
 bool Spu::mfc_command(u32 cmdword) {
   const u32 opcode = cmdword & 0xFF;
   static const bool trace = std::getenv("PS3RT_SPU_TRACE") != nullptr;  // one line per MFC command (debugging aid)

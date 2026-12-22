@@ -13,6 +13,7 @@ namespace {
 const bool g_trace = std::getenv("PS3RT_SPU_TRACE") != nullptr;  // PM level trace (debugging aid)
 // SPURS workload priorities: 1 is the highest, 15 the lowest, 0 forbids the SPU (the kernel works with 16 - priority)
 inline int eff_priority(int p) { return p == 0 ? 0 : 16 - p; }
+std::atomic<u64> g_job_insns{0}, g_job_ns{0}, g_jobs{0};  // job run statistics (PS3RT_SPU_STATS)
 std::mutex g_ts_mutex;  // serialises every host side read-modify-write of taskset / SPURS words
 
 inline std::atomic<u32>* word_at(u8* base, u32 ea) { return reinterpret_cast<std::atomic<u32>*>(base + ea); }
@@ -171,6 +172,7 @@ struct SpursKernel::Env : SpuEnv {
   void mirror_taskset(Spu& s);
   bool poll_status();
   void init_ls(Spu& s);
+  bool run_job(Spu& s, const SpursJob& j);
 };
 
 SpursKernel::SpursKernel(SpursHost host, u32 spurs_ea, u32 n_spus, bool second_version, u32 sdk_version)
@@ -187,6 +189,14 @@ void SpursKernel::stop_threads() {
   }
   cv_.notify_all();
 }
+
+namespace {
+void print_job_stats() {
+  std::fprintf(stderr, "[spurs] %llu jobs, %llu SPU instructions in %.2f s of SPU thread time: %.0f MIPS, %.0f instructions per job\n",
+               static_cast<unsigned long long>(g_jobs.load()), static_cast<unsigned long long>(g_job_insns.load()), g_job_ns.load() / 1e9,
+               g_job_insns.load() / (g_job_ns.load() / 1e3 + 1e-9), static_cast<double>(g_job_insns.load()) / g_jobs.load());
+}
+}  // namespace
 
 SpursKernel::~SpursKernel() {
   stop_threads();
@@ -265,6 +275,14 @@ s32 SpursKernel::set_priorities(u32 wid, const u8 priority[8]) {
 }
 
 s32 SpursKernel::add_taskset_workload(u32 taskset_ea, const u8 priority[8], u32 min_c, u32 max_c, const std::string& name, u32* wid) {
+  return add_workload(taskset_ea, nullptr, priority, min_c, max_c, name, wid);
+}
+
+s32 SpursKernel::add_jobqueue_workload(std::shared_ptr<SpursJobQueue> jq, const u8 priority[8], u32 min_c, u32 max_c, const std::string& name, u32* wid) {
+  return add_workload(0, std::move(jq), priority, min_c, max_c, name, wid);
+}
+
+s32 SpursKernel::add_workload(u32 taskset_ea, std::shared_ptr<SpursJobQueue> jq, const u8 priority[8], u32 min_c, u32 max_c, const std::string& name, u32* wid) {
   if (min_c == 0) return CELL_SPURS_POLICY_MODULE_ERROR_INVAL;
   for (int i = 0; i < 8; i++)
     if (priority[i] > 15) return CELL_SPURS_POLICY_MODULE_ERROR_INVAL;
@@ -275,6 +293,7 @@ s32 SpursKernel::add_taskset_workload(u32 taskset_ea, const u8 priority[8], u32 
   if (w >= kSpursMaxWorkload) return CELL_SPURS_POLICY_MODULE_ERROR_AGAIN;
   SpursWorkload& k = wk_[w];
   k.taskset = taskset_ea;
+  k.jq = std::move(jq);
   for (int i = 0; i < 8; i++) k.priority[i] = priority[i];
   k.min_contention = std::min<u32>(min_c, 8);
   k.max_contention = std::min<u32>(max_c, 8);
@@ -292,7 +311,7 @@ s32 SpursKernel::add_taskset_workload(u32 taskset_ea, const u8 priority[8], u32 
   m[spurs_ea_ + spoff::wklReadyCount1 + w] = 0;
   ops_.wr32(spurs_ea_ + spoff::wklEnabled, enabled | (0x80000000u >> w));
   ops_.wr32(spurs_ea_ + spoff::wklMskB, ops_.rd32(spurs_ea_ + spoff::wklMskB) | (0x80000000u >> w));
-  ops_.wr32(taskset_ea + tsoff::wid, w);
+  if (taskset_ea) ops_.wr32(taskset_ea + tsoff::wid, w);
   if (g_trace) std::fprintf(stderr, "[spurs] workload %u = taskset 0x%x '%s' prio %u %u %u %u %u %u %u %u contention %u..%u\n", w, taskset_ea, name.c_str(), priority[0], priority[1], priority[2], priority[3], priority[4], priority[5], priority[6], priority[7], k.min_contention, k.max_contention);
   *wid = w;
   return 0;
@@ -314,9 +333,10 @@ s32 SpursKernel::wait_workload_shutdown(u32 wid, const std::function<bool()>& ca
   if (!wk_[wid].in_use) return CELL_SPURS_POLICY_MODULE_ERROR_SRCH;
   if (!wk_[wid].shutdown_requested) return CELL_SPURS_POLICY_MODULE_ERROR_STAT;
   for (;;) {
-    const u32 ts = wk_[wid].taskset;
-    const Bits en = read_bits(ops_, ts + tsoff::enabled);
-    if (!en.any() && wk_[wid].contention.load() == 0) break;
+    bool empty;
+    if (wk_[wid].jq) empty = wk_[wid].jq->idle();
+    else empty = !read_bits(ops_, wk_[wid].taskset + tsoff::enabled).any();
+    if (empty && wk_[wid].contention.load() == 0) break;
     if (cancelled && cancelled()) return CELL_SPURS_POLICY_MODULE_ERROR_STAT;
     cv_.wait_for(lk, std::chrono::milliseconds(2));
   }
@@ -328,6 +348,8 @@ s32 SpursKernel::wait_workload_shutdown(u32 wid, const std::function<bool()>& ca
 }
 
 // ---- scheduling ----
+
+bool SpursKernel::has_work(const SpursWorkload& w) { return w.jq ? w.jq->pending() : has_work(w.taskset); }
 
 bool SpursKernel::has_work(u32 ts) {
   std::lock_guard<std::mutex> lk(g_ts_mutex);
@@ -351,7 +373,7 @@ bool SpursKernel::other_workload_wants(u32 spu_num, u32 wid) {
     if (!o.in_use || prio == 0 || o.contention.load() >= o.max_contention) continue;
     // a higher priority workload takes the SPU; an equal one shares it while the current workload uses more SPUs than its minimum
     if (!(prio > cur_prio || (prio == cur_prio && cur.contention.load() > cur.min_contention))) continue;
-    if (has_work(o.taskset)) return true;
+    if (has_work(o)) return true;
   }
   return false;
 }
@@ -363,7 +385,7 @@ SpursWorkload* SpursKernel::pick(u32 spu_num, u32 avoid) {
     SpursWorkload& k = wk_[w];
     if (w == avoid || !k.in_use || k.priority[spu_num & 7] == 0) continue;
     if (k.contention.load() >= k.max_contention) continue;
-    if (!has_work(k.taskset)) continue;
+    if (!has_work(k)) continue;
     const int pr = eff_priority(k.priority[spu_num & 7]);
     if (!best || pr > best_prio) { best = &k; best_prio = pr; }
   }
@@ -396,7 +418,8 @@ void SpursKernel::spu_main(u32 spu_num) {
       w->contention.fetch_add(1);
     }
     const u32 wid = static_cast<u32>(w - wk_);
-    run_taskset(spu, env, spu_num, wid);
+    if (w->jq) run_jobs(spu, env, spu_num, wid);
+    else run_taskset(spu, env, spu_num, wid);
     avoid = wid;  // leaving a workload: give another one the chance first
     w->contention.fetch_sub(1);
     std::lock_guard<std::mutex> lk(m_);
@@ -437,6 +460,7 @@ void SpursKernel::Env::init_ls(Spu& s) {
 }
 
 void SpursKernel::Env::mirror_taskset(Spu& s) {
+  if (!taskset) return;
   // the first 128 bytes of the taskset live at LS 0x2700 (tempAreaTaskset): a snapshot for the SPU side
   std::memcpy(s.ls() + kTctx, k->host_.mem + taskset, 0x80);
 }
@@ -767,6 +791,7 @@ bool SpursKernel::Env::on_stop(Spu& s, u32 code) {
     pm_exit = true;
     return false;
   }
+  if (std::getenv("PS3RT_SPU_LSWATCH")) s.dump_pc_ring();
   char b[160];
   std::snprintf(b, sizeof b, "SPURS SPU %u, %s: unexpected stop 0x%04x at 0x%05x", spu_num, task_desc.c_str(), code, at);
   k->fatal(b);
@@ -823,6 +848,146 @@ void SpursKernel::run_taskset(Spu& spu, Env& env, u32 spu_num, u32 wid) {
                   r == StopReason::Fault ? spu.fault_message().c_str() : "");
     fatal(b);
     return;
+  }
+}
+
+
+// ---- job queues ----
+
+void SpursJobQueue::push(SpursJob j) {
+  std::lock_guard<std::mutex> lk(m);
+  outstanding[j.port]++;
+  total++;
+  q.push_back(std::move(j));
+}
+bool SpursJobQueue::pending() {
+  std::lock_guard<std::mutex> lk(m);
+  return !q.empty();
+}
+bool SpursJobQueue::pop(SpursJob& j) {
+  std::lock_guard<std::mutex> lk(m);
+  if (q.empty()) return false;
+  j = std::move(q.front());
+  q.pop_front();
+  return true;
+}
+void SpursJobQueue::done(const SpursJob& j) {
+  std::lock_guard<std::mutex> lk(m);
+  outstanding[j.port]--;
+  total--;
+  jobs_done++;
+  cv.notify_all();
+}
+bool SpursJobQueue::idle() {
+  std::lock_guard<std::mutex> lk(m);
+  return total == 0;
+}
+void SpursJobQueue::wait_idle(u32 port, const std::function<bool()>& cancelled) {
+  std::unique_lock<std::mutex> lk(m);
+  for (;;) {
+    const u32 n = port ? outstanding[port] : total;
+    if (n == 0) return;
+    if (cancelled && cancelled()) return;
+    cv.wait_for(lk, std::chrono::milliseconds(2));
+  }
+}
+
+namespace {
+// LS layout of a job run: the SPURS kernel area below 0x3000, the job binary at 0x3000, the job context and a copy of the descriptor after it.
+enum : u32 { kJobBin = 0x3000, kJobCtxSize = 0x400 };
+u32 be32_at(const u8* p) { return (static_cast<u32>(p[0]) << 24) | (static_cast<u32>(p[1]) << 16) | (static_cast<u32>(p[2]) << 8) | p[3]; }
+u16 be16_at(const u8* p) { return static_cast<u16>((p[0] << 8) | p[1]); }
+}  // namespace
+
+bool SpursKernel::Env::run_job(Spu& s, const SpursJob& j) {
+  const SpursHost& h = k->host_;
+  std::vector<u8> tmp;
+  const u8* d;
+  u32 dsize;
+  if (!j.copy.empty()) {
+    d = j.copy.data();
+    dsize = static_cast<u32>(j.copy.size());
+  } else {
+    if (!mapped(h, j.ea, j.size)) { k->fatal("SPURS job descriptor at an unmapped address"); return false; }
+    tmp.assign(h.mem + j.ea, h.mem + j.ea + j.size);
+    d = tmp.data();
+    dsize = j.size;
+  }
+  if (dsize < 0x30) { k->fatal("SPURS job descriptor smaller than the 48 byte header"); return false; }
+  const u32 ea_bin = be32_at(d + 4) & ~7u;
+  const u32 size_bin = static_cast<u32>(be16_at(d + 8)) * 16;
+  if (!size_bin || kJobBin + size_bin > 0x30000 || !mapped(h, ea_bin, size_bin)) {
+    char b[160];
+    std::snprintf(b, sizeof b, "SPURS job: binary at 0x%08x size 0x%x cannot be loaded (descriptor eaBinary word 0x%08x%08x)", ea_bin, size_bin, be32_at(d), be32_at(d + 4));
+    k->fatal(b);
+    return false;
+  }
+  task_id = 0xFFFFFFFF;
+  init_ls(s);
+  std::memcpy(s.ls() + kJobBin, h.mem + ea_bin, size_bin);
+  const u32 memsz = std::max(size_bin, be32_at(h.mem + ea_bin + 0x3C));
+  const u32 ctx = (kJobBin + memsz + 127) & ~127u;
+  const u32 desc = ctx + kJobCtxSize;
+  const u32 scratch = (desc + dsize + 0x7FF) & ~0x7FFu;
+  const u32 scratch_size = dsize >= 0x1C ? be32_at(d + 0x18) : 0;
+  if (scratch + scratch_size > 0x3C000) {
+    char b[160];
+    std::snprintf(b, sizeof b, "SPURS job: binary 0x%x + context + scratch 0x%x do not fit in the local store (scratch at 0x%x)", size_bin, scratch_size, scratch);
+    k->fatal(b);
+    return false;
+  }
+  std::memcpy(s.ls() + desc, d, dsize);
+  // job context (CellSpursJobContext2 as far as the job runtime of the game uses it; see docs/SPU.md)
+  s.ls_w32(ctx + 0x24, 8);  // DMA tag of the job
+  s.ls_w32(ctx + 0x14, desc);  // LS address of the job descriptor (flags in the top 4 bits)
+  s.ls_w32(ctx + 0x1C, scratch);  // LS address of the scratch buffer (its size is header word 0x18)
+  for (auto& q : s.r) q = Quad::zero();
+  s.r[0] = Quad::from_words(kSpursKernelExit, 0, 0, 0);
+  s.r[1] = Quad::from_words(0x3FFF0, 0, 0, 0);
+  s.r[3] = Quad::from_words(ctx, 0, 0, 0);
+  s.r[4] = Quad::from_words(desc, 0, 0, 0);
+  s.pc = kJobBin + 0x10;
+  pm_exit = false;
+  char nb[64];
+  std::snprintf(nb, sizeof nb, "job bin 0x%x", ea_bin);
+  task_desc = nb;
+  if (g_trace) std::fprintf(stderr, "[spurs spu %u] run job: binary 0x%08x size 0x%x ctx 0x%x desc 0x%x (%u bytes)\n", spu_num, ea_bin, size_bin, ctx, desc, dsize);
+  const char* w = std::getenv("PS3RT_SPU_LSWATCH");  // "lo-hi" (hex): trace quadword loads/stores of the job in that LS range
+  if (w) {
+    unsigned lo = 0, hi = 0;
+    if (std::sscanf(w, "%x-%x", &lo, &hi) == 2) s.set_ls_watch(lo + 0 * ctx, hi);
+  }
+  const u64 i0 = s.instructions();
+  const auto t0 = std::chrono::steady_clock::now();
+  const StopReason r = s.run();
+  g_job_ns += static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+  g_job_insns += s.instructions() - i0;
+  if (++g_jobs % 4000 == 0 && std::getenv("PS3RT_SPU_STATS")) print_job_stats();
+  if (r == StopReason::Terminated) return false;
+  if (r == StopReason::Stop && pm_exit) {
+    if (g_trace) std::fprintf(stderr, "[spurs spu %u] job done, r3 = 0x%x\n", spu_num, s.r[3].w(0));
+    return true;
+  }
+  if (std::getenv("PS3RT_SPU_LSWATCH")) s.dump_pc_ring();
+  char b[200];
+  std::snprintf(b, sizeof b, "SPURS SPU %u, %s: job stopped (%s) at 0x%05x%s%s", spu_num, task_desc.c_str(),
+                r == StopReason::Fault ? "fault" : r == StopReason::Halt ? "halt" : "stop", s.pc, r == StopReason::Fault ? ": " : "",
+                r == StopReason::Fault ? s.fault_message().c_str() : "");
+  k->fatal(b);
+  return false;
+}
+
+void SpursKernel::run_jobs(Spu& spu, Env& env, u32 spu_num, u32 wid) {
+  auto jq = wk_[wid].jq;
+  env.wid = wid;
+  env.taskset = 0;
+  env.pm_exit = false;
+  SpursJob j;
+  while (!stop_.load() && jq->pop(j)) {
+    const bool ok = env.run_job(spu, j);
+    jq->done(j);
+    if (!ok) return;
+    if (other_workload_wants(spu_num, wid)) return;  // between two jobs a higher priority workload may take the SPU
   }
 }
 

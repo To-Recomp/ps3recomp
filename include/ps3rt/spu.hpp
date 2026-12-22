@@ -152,6 +152,8 @@ class Spu {
   StopReason run(u64 max_insns = 0);
   // Asks a running/blocked SPU to return from run() with StopReason::Terminated (thread safe, sticky until clear_stop_request).
   void request_stop();
+  void set_ls_watch(u32 lo, u32 hi) { lsw_lo_ = lo; lsw_hi_ = hi; }
+  void dump_pc_ring() const;
   void clear_stop_request() { stop_req_.store(false); }
   bool stop_requested() const { return stop_req_.load(std::memory_order_relaxed); }
   u32 stop_code() const { return stop_code_; }
@@ -205,6 +207,10 @@ class Spu {
   u32 stop_code_ = 0;
   std::string fault_msg_;
   u64 icount_ = 0;
+  u32 lsw_lo_ = 0, lsw_hi_ = 0;  // debugging: trace quadword loads/stores in [lo, hi) (set_ls_watch)
+  void lswatch(bool write, u32 addr, u32 pc);
+  u32 ring_[256] = {};  // debugging: the last executed pcs while a LS watch is set
+  u32 ring_i_ = 0;
 
   std::mutex m_;
   std::condition_variable cv_;

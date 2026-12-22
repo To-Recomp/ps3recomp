@@ -1,4 +1,5 @@
 // cellSync (mutex, queue; the other primitives abort), cellSpurs / cellSpursJq and the codec libraries (abort until their agents).
+#include "ps3rt/spu.hpp"
 #include <thread>
 
 #include "libs.hpp"
@@ -65,6 +66,9 @@ u64 cellSyncMutexUnlock(Args& a) {
 }
 
 // ---- queue ----
+// CellSyncQueue in its real layout (the SPU side of cellSync, SPURS job runtimes, reads and writes it with atomics on the same 32 bytes):
+// +0 ctrl.x0 {bits 0..23 next write position, bits 24..31 pop in progress}, +4 ctrl.x4 {bits 0..23 count, bits 24..31 push in progress},
+// +8 size, +12 depth, +16 buffer (u64). The PPU side runs its read-modify-write under the SPU reservation mutex so SPU putllc is atomic with it.
 
 u64 cellSyncQueueInitialize(Args& a) {
   // (queue*, buffer*, u32 size, u32 depth)
@@ -73,11 +77,11 @@ u64 cellSyncQueueInitialize(Args& a) {
   if (!q || (size && !buf)) return R(CELL_SYNC_ERROR_NULL_POINTER);
   if ((q & 3) || (buf & 0xF)) return R(CELL_SYNC_ERROR_ALIGN);
   if (!depth || size % 16) return R(CELL_SYNC_ERROR_INVAL);
-  std::lock_guard<std::mutex> lk(g_sync);
+  std::lock_guard<std::mutex> lk(spu::reservation_mutex());
   a.mem.fill(q, 0, 32);
   a.mem.w32(q + 8, size);
   a.mem.w32(q + 12, depth);
-  a.mem.w32(q + 16, buf);
+  a.mem.w64(q + 16, buf);
   return R(CELL_OK);
 }
 
@@ -88,26 +92,50 @@ bool queue_ok(Args& a, ea_t q, u64* err) {
   return true;
 }
 
+// begin: reserves a position (and the in progress flag); end: clears the flag. `kind` 0 push, 1 pop, 2 peek.
+bool queue_begin(Memory& m, ea_t q, int kind, u32* pos) {
+  std::lock_guard<std::mutex> lk(spu::reservation_mutex());
+  u32 x0 = m.r32(q), x4 = m.r32(q + 4);
+  const u32 depth = m.r32(q + 12);
+  u32 next = x0 & 0xFFFFFF, pop = x0 >> 24, count = x4 & 0xFFFFFF, push = x4 >> 24;
+  if (kind == 0) {
+    if (push || count + pop >= depth) return false;
+    *pos = next;
+    next = *pos + 1 != depth ? *pos + 1 : 0;
+    count++;
+    push = 1;
+  } else {
+    if (pop || count <= push) return false;
+    pop = 1;
+    *pos = (next + depth - count) % depth;
+    if (kind == 1) count--;
+  }
+  m.w32(q, (pop << 24) | next);
+  m.w32(q + 4, (push << 24) | count);
+  return true;
+}
+void queue_end(Memory& m, ea_t q, int kind) {
+  std::lock_guard<std::mutex> lk(spu::reservation_mutex());
+  if (kind == 0) m.w32(q + 4, m.r32(q + 4) & 0xFFFFFF);
+  else m.w32(q, m.r32(q) & 0xFFFFFF);
+}
+
 u64 queue_push(Args& a, bool blocking) {
   const ea_t q = a.ptr(0), src = a.ptr(1);
   u64 err = 0;
   if (!src) return R(CELL_SYNC_ERROR_NULL_POINTER);
   if (!queue_ok(a, q, &err)) return err;
-  for (;;) {
-    {
-      std::lock_guard<std::mutex> lk(g_sync);
-      const u32 head = a.mem.r32(q), count = a.mem.r32(q + 4), size = a.mem.r32(q + 8), depth = a.mem.r32(q + 12);
-      if (count < depth) {
-        std::vector<u8> tmp(size);
-        a.mem.read(src, tmp.data(), size);
-        a.mem.write(a.mem.r32(q + 16) + ((head + count) % depth) * size, tmp.data(), size);
-        a.mem.w32(q + 4, count + 1);
-        return R(CELL_OK);
-      }
-    }
+  u32 pos;
+  while (!queue_begin(a.mem, q, 0, &pos)) {
     if (!blocking) return R(CELL_SYNC_ERROR_BUSY);
     std::this_thread::yield();
   }
+  const u32 size = a.mem.r32(q + 8);
+  std::vector<u8> tmp(size);
+  a.mem.read(src, tmp.data(), size);
+  a.mem.write(a.mem.r32(q + 20) + pos * size, tmp.data(), size);
+  queue_end(a.mem, q, 0);
+  return R(CELL_OK);
 }
 
 u64 queue_pop(Args& a, bool blocking, bool remove) {
@@ -115,24 +143,17 @@ u64 queue_pop(Args& a, bool blocking, bool remove) {
   u64 err = 0;
   if (!dst) return R(CELL_SYNC_ERROR_NULL_POINTER);
   if (!queue_ok(a, q, &err)) return err;
-  for (;;) {
-    {
-      std::lock_guard<std::mutex> lk(g_sync);
-      const u32 head = a.mem.r32(q), count = a.mem.r32(q + 4), size = a.mem.r32(q + 8), depth = a.mem.r32(q + 12);
-      if (count) {
-        std::vector<u8> tmp(size);
-        a.mem.read(a.mem.r32(q + 16) + head * size, tmp.data(), size);
-        a.mem.write(dst, tmp.data(), size);
-        if (remove) {
-          a.mem.w32(q, (head + 1) % depth);
-          a.mem.w32(q + 4, count - 1);
-        }
-        return R(CELL_OK);
-      }
-    }
+  u32 pos;
+  while (!queue_begin(a.mem, q, remove ? 1 : 2, &pos)) {
     if (!blocking) return R(CELL_SYNC_ERROR_BUSY);
     std::this_thread::yield();
   }
+  const u32 size = a.mem.r32(q + 8);
+  std::vector<u8> tmp(size);
+  a.mem.read(a.mem.r32(q + 20) + pos * size, tmp.data(), size);
+  a.mem.write(dst, tmp.data(), size);
+  queue_end(a.mem, q, 1);
+  return R(CELL_OK);
 }
 
 u64 cellSyncQueuePush(Args& a) { return queue_push(a, true); }
@@ -145,17 +166,24 @@ u64 cellSyncQueueTryPeek(Args& a) { return queue_pop(a, false, false); }
 u64 cellSyncQueueSize(Args& a) {
   u64 err = 0;
   if (!queue_ok(a, a.ptr(0), &err)) return err;
-  std::lock_guard<std::mutex> lk(g_sync);
-  return a.mem.r32(a.ptr(0) + 4);
+  return a.mem.r32(a.ptr(0) + 4) & 0xFFFFFF;
 }
 
 u64 cellSyncQueueClear(Args& a) {
   u64 err = 0;
   if (!queue_ok(a, a.ptr(0), &err)) return err;
-  std::lock_guard<std::mutex> lk(g_sync);
-  a.mem.w32(a.ptr(0), 0);
-  a.mem.w32(a.ptr(0) + 4, 0);
-  return R(CELL_OK);
+  for (;;) {
+    {
+      std::lock_guard<std::mutex> lk(spu::reservation_mutex());
+      const u32 x0 = a.mem.r32(a.ptr(0)), x4 = a.mem.r32(a.ptr(0) + 4);
+      if ((x0 >> 24) == 0 && (x4 >> 24) == 0) {  // no push / pop in progress
+        a.mem.w32(a.ptr(0), 0);
+        a.mem.w32(a.ptr(0) + 4, 0);
+        return R(CELL_OK);
+      }
+    }
+    std::this_thread::yield();
+  }
 }
 
 // ---- cellSpurs attribute: plain data (CellSpursAttribute, 0x1000 bytes reserved by the caller; ps3rt's layout, only this library reads it) ----

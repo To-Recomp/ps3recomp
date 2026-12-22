@@ -844,27 +844,114 @@ u64 _cellSpursLFQueuePushBody(Args& a) {
   return 0;
 }
 
-// ---- cellSpursJq: objects are created and destroyed, jobs cannot be run (job descriptor / binary format unknown) ----
+// ---- cellSpursJq ----
+// Job queues are host side: a FIFO of job descriptors run by the SPUs of the job queue's SPURS workload (SpursKernel::run_jobs). The PPU visible
+// parts (CellSpursJobQueue / Port2 memory) are opaque to the game, so they are not written; what the game observes is the effect of the jobs
+// (their DMA, atomics and completion records) and the return of Sync/Join. The layout of the job descriptor is described in docs/SPU.md.
+
+struct JqObj {
+  std::shared_ptr<SpursJobQueue> q;
+  std::shared_ptr<SpursObj> spurs;
+  u32 wid = 0;
+};
+std::map<u32, JqObj> g_jqs;        // CellSpursJobQueue ea
+std::map<u32, u32> g_jq_ports;     // Port2 ea -> job queue ea
+
+std::mutex g_jqm;
+bool jq_find(u32 port, JqObj* out) {
+  std::lock_guard<std::mutex> lk(g_jqm);
+  auto p = g_jq_ports.find(port);
+  if (p == g_jq_ports.end()) return false;
+  auto j = g_jqs.find(p->second);
+  if (j == g_jqs.end()) return false;
+  *out = j->second;
+  return true;
+}
 
 u64 cellSpursJobQueueAttributeInitialize(Args&) { return 0; }
-u64 _cellSpursCreateJobQueueWithJobDescriptorPool(Args&) { return 0; }
-u64 cellSpursJobQueuePort2Create(Args&) { return 0; }
-u64 cellSpursJobQueuePort2Destroy(Args&) { return 0; }
-u64 cellSpursJobQueuePort2Sync(Args&) { return 0; }  // nothing was ever pushed (push stops the run)
-u64 cellSpursShutdownJobQueue(Args&) { return 0; }
-u64 cellSpursJoinJobQueue(Args&) { return 0; }
-u64 jq_push(Args& a, const char* name) {
-  std::string dump;
-  if (a.ptr(1) && a.mem.is_mapped(a.ptr(1), 64)) {
-    char b[8];
-    for (int i = 0; i < 64; i++) { std::snprintf(b, sizeof b, "%02x", a.mem.r8(a.ptr(1) + i)); dump += b; if (i % 16 == 15 && i != 63) dump += ' '; }
-  }
-  fatal("cellSpursJq::%s(port=0x%08x, job=0x%08x, size=0x%x) from lr=0x%llx: SPURS job queue jobs are not executed (job descriptor and job binary "
-        "formats are not modelled; docs/SPU.md, open issue 2). job bytes: %s",
-        name, a.ptr(0), a.ptr(1), a.u32_(2), static_cast<unsigned long long>(a.ctx.lr), dump.c_str());
+u64 _cellSpursCreateJobQueueWithJobDescriptorPool(Args& a) {
+  // (revision, sdkVersion, spurs, jobQueue, attr, descriptor pool, ...)
+  auto o = find_spurs(a.ptr(2));
+  const u32 jq = a.ptr(3);
+  if (!o) return E(CELL_SPURS_CORE_ERROR_STAT);
+  if (!jq || (jq & 127)) return E(CELL_SPURS_CORE_ERROR_ALIGN);
+  JqObj j;
+  j.q = std::make_shared<SpursJobQueue>();
+  j.spurs = o;
+  u8 prio[8];
+  for (auto& x : prio) x = 1;
+  // one job at a time keeps the order jobs were pushed in
+  const s32 rc = o->k->add_jobqueue_workload(j.q, prio, 1, 1, "jobqueue", &j.wid);
+  if (rc) return E(static_cast<u32>(rc));
+  o->k->wake();
+  std::lock_guard<std::mutex> lk(g_jqm);
+  g_jqs[jq] = j;
+  return 0;
 }
-u64 _cellSpursJobQueuePort2PushJobBody(Args& a) { return jq_push(a, "_cellSpursJobQueuePort2PushJobBody"); }
-u64 _cellSpursJobQueuePort2CopyPushJobBody(Args& a) { return jq_push(a, "_cellSpursJobQueuePort2CopyPushJobBody"); }
+u64 cellSpursJobQueuePort2Create(Args& a) {
+  // (port2, jobQueue)
+  std::lock_guard<std::mutex> lk(g_jqm);
+  if (!g_jqs.count(a.ptr(1))) return E(CELL_SPURS_CORE_ERROR_STAT);
+  g_jq_ports[a.ptr(0)] = a.ptr(1);
+  return 0;
+}
+u64 cellSpursJobQueuePort2Sync(Args& a) {
+  JqObj j;
+  if (!jq_find(a.ptr(0), &j)) return E(CELL_SPURS_CORE_ERROR_STAT);
+  j.q->wait_idle(a.ptr(0));
+  return 0;
+}
+u64 cellSpursJobQueuePort2Destroy(Args& a) {
+  JqObj j;
+  if (!jq_find(a.ptr(0), &j)) return E(CELL_SPURS_CORE_ERROR_STAT);
+  j.q->wait_idle(a.ptr(0));
+  std::lock_guard<std::mutex> lk(g_jqm);
+  g_jq_ports.erase(a.ptr(0));
+  return 0;
+}
+u64 cellSpursShutdownJobQueue(Args& a) {
+  JqObj j;
+  {
+    std::lock_guard<std::mutex> lk(g_jqm);
+    auto it = g_jqs.find(a.ptr(0));
+    if (it == g_jqs.end()) return E(CELL_SPURS_CORE_ERROR_STAT);
+    j = it->second;
+  }
+  const s32 rc = j.spurs->k->shutdown_workload(j.wid);
+  return E(rc == 0 || rc == static_cast<s32>(CELL_SPURS_POLICY_MODULE_ERROR_STAT) ? 0u : static_cast<u32>(rc));
+}
+u64 cellSpursJoinJobQueue(Args& a) {
+  JqObj j;
+  {
+    std::lock_guard<std::mutex> lk(g_jqm);
+    auto it = g_jqs.find(a.ptr(0));
+    if (it == g_jqs.end()) return E(CELL_SPURS_CORE_ERROR_STAT);
+    j = it->second;
+  }
+  j.q->wait_idle(0);
+  const s32 rc = j.spurs->k->wait_workload_shutdown(j.wid);
+  if (rc && rc != static_cast<s32>(CELL_SPURS_POLICY_MODULE_ERROR_SRCH)) return E(static_cast<u32>(rc));
+  std::lock_guard<std::mutex> lk(g_jqm);
+  g_jqs.erase(a.ptr(0));
+  return 0;
+}
+u64 jq_push(Args& a, bool copy) {
+  // (port2, job descriptor, size of the descriptor, ...)
+  JqObj j;
+  if (!jq_find(a.ptr(0), &j)) return E(CELL_SPURS_CORE_ERROR_STAT);
+  const u32 ea = a.ptr(1), size = a.u32_(2);
+  if (!ea || size < 0x30 || !a.mem.is_mapped(ea, size)) return E(CELL_SPURS_CORE_ERROR_INVAL);
+  SpursJob job;
+  job.port = a.ptr(0);
+  job.size = size;
+  if (copy) job.copy.assign(P(ea), P(ea) + size);
+  else job.ea = ea;
+  j.q->push(std::move(job));
+  j.spurs->k->wake();
+  return 0;
+}
+u64 _cellSpursJobQueuePort2PushJobBody(Args& a) { return jq_push(a, false); }
+u64 _cellSpursJobQueuePort2CopyPushJobBody(Args& a) { return jq_push(a, true); }
 
 }  // namespace
 

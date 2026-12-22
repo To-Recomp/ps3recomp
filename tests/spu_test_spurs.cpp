@@ -352,6 +352,86 @@ void test_task_send_event() {
   CHECK(env.fatals.empty());
 }
 
+// A job queue: a hand assembled job binary (entry at +0x10, r3 = context, r4 = descriptor in LS) copies the first user data quadword of its
+// descriptor {ea, value, ..} to `ea` by DMA. Jobs run in push order, a descriptor can be copied at push time or stay in guest memory.
+std::vector<u8> job_binary() {
+  P p;
+  p.e(s::lqd(5, 4, 3));       // user data at descriptor + 0x30
+  p.e(s::stqa(5, 0x2400));
+  p.dma(0x2400, 5, 16, MFC_PUT);
+  p.e(s::bi(0));
+  // layout of the game's job binaries: 16 byte header, entry at +0x10 (a branch), header fields at +0x30..+0x5F (memory size at +0x3C), code from +0x60
+  std::vector<u32> words(24, 0);
+  words[4] = s::br(24 - 4);
+  words.insert(words.end(), p.w.begin(), p.w.end());
+  while (words.size() % 4) words.push_back(0);   // the descriptor gives the size in 16 byte units
+  return words_to_bytes(words);
+}
+
+std::vector<u8> job_descriptor(u32 ea_bin, u32 bin_size, u32 out_ea, u32 value) {
+  std::vector<u8> d(0x40, 0);
+  auto w = [&](u32 off, u32 v) { for (int i = 0; i < 4; i++) d[off + i] = static_cast<u8>(v >> (24 - 8 * i)); };
+  w(4, ea_bin);
+  d[8] = static_cast<u8>((bin_size / 16) >> 8);
+  d[9] = static_cast<u8>(bin_size / 16);
+  w(0x30, out_ea);
+  w(0x34, value);
+  return d;
+}
+
+void test_job_queue() {
+  Env env(2);
+  auto jq = std::make_shared<SpursJobQueue>();
+  u8 pr[8] = {1, 1, 1, 1, 1, 1, 1, 1};
+  u32 wid = 99;
+  CHECK_EQ(static_cast<u32>(env.k->add_jobqueue_workload(jq, pr, 1, 1, "jq", &wid)), 0u);
+  CHECK_EQ(wid, 0u);
+  CHECK(env.ram[kSpurs + spoff::wklState1] == SPURS_WKL_STATE_RUNNABLE);
+  const std::vector<u8> bin = job_binary();
+  std::memcpy(env.ram.data() + 0x50000, bin.data(), bin.size());
+  // job 1: descriptor copied at push; job 2: descriptor stays in guest memory
+  SpursJob j1;
+  j1.copy = job_descriptor(0x50000, static_cast<u32>(bin.size()), 0x60000, 0x1111);
+  j1.size = static_cast<u32>(j1.copy.size());
+  j1.port = 7;
+  jq->push(std::move(j1));
+  const std::vector<u8> d2 = job_descriptor(0x50000, static_cast<u32>(bin.size()), 0x60010, 0x2222);
+  std::memcpy(env.ram.data() + 0x58000, d2.data(), d2.size());
+  SpursJob j2;
+  j2.ea = 0x58000;
+  j2.size = static_cast<u32>(d2.size());
+  j2.port = 8;
+  jq->push(std::move(j2));
+  env.k->wake();
+  jq->wait_idle(7);
+  CHECK_EQ(env.get32(0x60000), 0x60000u);   // quad {ea, value}
+  CHECK_EQ(env.get32(0x60004), 0x1111u);
+  jq->wait_idle(0);
+  CHECK_EQ(env.get32(0x60010), 0x60010u);
+  CHECK_EQ(env.get32(0x60014), 0x2222u);
+  CHECK(jq->idle());
+  CHECK_EQ(jq->jobs_done, 2u);
+  // shutdown / join of the workload
+  CHECK_EQ(static_cast<u32>(env.k->shutdown_workload(wid)), 0u);
+  CHECK_EQ(static_cast<u32>(env.k->wait_workload_shutdown(wid)), 0u);
+  CHECK(env.fatals.empty());
+  for (auto& f : env.fatals) std::fprintf(stderr, "fatal: %s\n", f.c_str());
+  {  // a job whose binary is not in guest memory stops the run loudly
+    Env e2(1);
+    auto q2 = std::make_shared<SpursJobQueue>();
+    u32 w2 = 0;
+    e2.k->add_jobqueue_workload(q2, pr, 1, 1, "jq", &w2);
+    SpursJob bad;
+    bad.copy = job_descriptor(0x40000000, 64, 0x60000, 1);   // outside the test's 4 MiB
+    bad.size = static_cast<u32>(bad.copy.size());
+    q2->push(std::move(bad));
+    e2.k->wake();
+    CHECK(e2.wait_for([&] { std::lock_guard<std::mutex> lk(e2.m); return !e2.fatals.empty(); }));
+    std::lock_guard<std::mutex> lk(e2.m);
+    CHECK(!e2.fatals.empty() && e2.fatals[0].find("cannot be loaded") != std::string::npos);
+  }
+}
+
 void test_loud_failures() {
   {  // a task that executes a stop the policy module does not know
     Env env(1);
@@ -390,6 +470,7 @@ int main() {
   test_two_spus_two_tasksets_priorities();
   test_errors();
   test_task_send_event();
+  test_job_queue();
   test_loud_failures();
   return finish("spu_test_spurs");
 }

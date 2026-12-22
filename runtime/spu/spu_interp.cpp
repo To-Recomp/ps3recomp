@@ -106,6 +106,7 @@ StopReason Spu::run(u64 max_insns) {
         if (stop_req_.load()) { result = StopReason::Terminated; break; }
       }
     }
+    if (lsw_hi_) ring_[ring_i_++ & 255] = PC;
     const u32 w = [&] { u32 v; std::memcpy(&v, LS + PC, 4); return be32(v); }();
     const Op op = tab[w >> 21];
     const unsigned rt = w & 127, ra = (w >> 7) & 127, rb = (w >> 14) & 127, rc = w & 127, rt4 = (w >> 21) & 127;
@@ -158,14 +159,14 @@ StopReason Spu::run(u64 max_insns) {
         break;
       }
       // ---- loads / stores ----
-      case Op::lqd: RT = ls_rq((RA.w(0) + static_cast<u32>(si10 * 16)) & 0x3FFF0); break;
-      case Op::lqx: RT = ls_rq((RA.w(0) + RB.w(0)) & 0x3FFF0); break;
-      case Op::lqa: RT = ls_rq(static_cast<u32>(si16 * 4) & 0x3FFF0); break;
-      case Op::lqr: RT = ls_rq((PC + static_cast<u32>(si16 * 4)) & 0x3FFF0); break;
-      case Op::stqd: ls_wq((RA.w(0) + static_cast<u32>(si10 * 16)) & 0x3FFF0, RT); break;
-      case Op::stqx: ls_wq((RA.w(0) + RB.w(0)) & 0x3FFF0, RT); break;
-      case Op::stqa: ls_wq(static_cast<u32>(si16 * 4) & 0x3FFF0, RT); break;
-      case Op::stqr: ls_wq((PC + static_cast<u32>(si16 * 4)) & 0x3FFF0, RT); break;
+      case Op::lqd: { const u32 la = (RA.w(0) + static_cast<u32>(si10 * 16)) & 0x3FFF0; if (lsw_hi_) lswatch(false, la, PC); RT = ls_rq(la); break; }
+      case Op::lqx: { const u32 la = (RA.w(0) + RB.w(0)) & 0x3FFF0; if (lsw_hi_) lswatch(false, la, PC); RT = ls_rq(la); break; }
+      case Op::lqa: { const u32 la = static_cast<u32>(si16 * 4) & 0x3FFF0; if (lsw_hi_) lswatch(false, la, PC); RT = ls_rq(la); break; }
+      case Op::lqr: { const u32 la = (PC + static_cast<u32>(si16 * 4)) & 0x3FFF0; if (lsw_hi_) lswatch(false, la, PC); RT = ls_rq(la); break; }
+      case Op::stqd: { const u32 la = (RA.w(0) + static_cast<u32>(si10 * 16)) & 0x3FFF0; if (lsw_hi_) lswatch(true, la, PC); ls_wq(la, RT); break; }
+      case Op::stqx: { const u32 la = (RA.w(0) + RB.w(0)) & 0x3FFF0; if (lsw_hi_) lswatch(true, la, PC); ls_wq(la, RT); break; }
+      case Op::stqa: { const u32 la = static_cast<u32>(si16 * 4) & 0x3FFF0; if (lsw_hi_) lswatch(true, la, PC); ls_wq(la, RT); break; }
+      case Op::stqr: { const u32 la = (PC + static_cast<u32>(si16 * 4)) & 0x3FFF0; if (lsw_hi_) lswatch(true, la, PC); ls_wq(la, RT); break; }
       // ---- constants ----
       case Op::il: RT = Quad::splat_w(static_cast<u32>(si16)); break;
       case Op::ilh: { Quad o; for (int i = 0; i < 8; i++) o.set_h(i, static_cast<u16>(i16)); RT = o; break; }

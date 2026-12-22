@@ -25,12 +25,12 @@ class Dispatch {
   Dispatch& operator=(const Dispatch&) = delete;
   void set(ea_t ea, PPCFunc* fn);
   PPCFunc* get(ea_t ea) const {
-    PPCFunc** page = pages_[ea >> 16];
+    PPCFunc** page = pages_[ea >> 16].load(std::memory_order_acquire);
     return page ? page[(ea & 0xFFFF) >> 2] : nullptr;
   }
 
  private:
-  PPCFunc*** pages_;  // 65536 entries
+  std::atomic<PPCFunc**>* pages_;  // 65536 entries
 };
 
 

@@ -355,7 +355,13 @@ int main() {
     for (int i = 0; i < 512; ++i) m.w32(src + 4 * i, 0x3E800000);
     c.f[1].f64 = 1.0;
     CHECK_EQ(static_cast<u32>(t.hle(x, "cellAudioAddData", 0, src, 256)), 0u);
-    std::this_thread::sleep_for(std::chrono::milliseconds(80));  // ~15 blocks of 5.33 ms
+    for (int i = 0; i < 400; ++i) {  // wait for >= 8 blocks (5.33 ms each), at most 2 s on a loaded machine
+      {
+        std::lock_guard<std::mutex> lk(sm);
+        if (blocks.size() >= 8) break;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
     const u64 ri = m.r64(m.r32(cfg));  // read index
     CHECK(ri < 8);
     t.hle(x, "cellAudioGetPortConfig", 0, cfg);
@@ -471,7 +477,7 @@ int main() {
     CHECK_EQ(m.r32(gctx + 8), io + 0x1008);
     CHECK_EQ(m.r32(ctrl), 0x1008u);
     CHECK_EQ(static_cast<u32>(t.hle(x, "cellGcmGetFlipStatus")), 1u);
-    for (int i = 0; i < 100 && t.hle(x, "cellGcmGetFlipStatus") != 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    for (int i = 0; i < 1000 && t.hle(x, "cellGcmGetFlipStatus") != 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(2));
     CHECK_EQ(static_cast<u32>(t.hle(x, "cellGcmGetFlipStatus")), 0u);
     CHECK(g_vblanks.load() >= 1);  // the vblank handler ran on the GPU thread through call_guest_async
     CHECK(t.hle(x, "cellGcmGetVBlankCount") >= 1);

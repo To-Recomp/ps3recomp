@@ -9,16 +9,19 @@
 
 namespace ps3rt {
 
-Dispatch::Dispatch() { pages_ = new PPCFunc**[65536](); }
+Dispatch::Dispatch() { pages_ = new std::atomic<PPCFunc**>[65536](); }
 Dispatch::~Dispatch() {
-  for (size_t i = 0; i < 65536; ++i) delete[] pages_[i];
+  for (size_t i = 0; i < 65536; ++i) delete[] pages_[i].load();
   delete[] pages_;
 }
 void Dispatch::set(ea_t ea, PPCFunc* fn) {
   static std::mutex m;
   std::lock_guard<std::mutex> lk(m);
-  PPCFunc**& page = pages_[ea >> 16];
-  if (!page) page = new PPCFunc*[16384]();
+  PPCFunc** page = pages_[ea >> 16].load();
+  if (!page) {
+    page = new PPCFunc*[16384]();
+    pages_[ea >> 16].store(page, std::memory_order_release);
+  }
   page[(ea & 0xFFFF) >> 2] = fn;
 }
 

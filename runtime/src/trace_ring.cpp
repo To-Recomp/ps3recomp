@@ -3,6 +3,7 @@
 // non-zero process exit (see guest_backtrace).
 #include <cstdlib>
 #include <memory>
+#include <vector>
 #include <mutex>
 
 #include "ps3rt/abi.hpp"
@@ -33,10 +34,14 @@ struct Ring {
 };
 thread_local Ring* t_ring = nullptr;
 std::mutex g_m;
+std::vector<std::pair<u32, Ring*>> g_rings;
 
 Ring* ring() {
   if (!t_ring) {
     t_ring = new Ring;  // lives until process end: the dump may run after the thread exits
+    PPCContext* c = current_guest_context();
+    std::lock_guard<std::mutex> lk(g_m);
+    g_rings.emplace_back(c ? c->thread_id : 0, t_ring);
   }
   return t_ring;
 }
@@ -47,8 +52,19 @@ u32 pack_cr(const PPCContext& c) {
 }
 }  // namespace
 
-std::string trace_ring_dump(u32 max_entries) {
-  Ring* r = t_ring;
+static std::string dump_ring(Ring* r, u32 max_entries);
+std::string trace_ring_dump_all(u32 max_entries) {
+  std::vector<std::pair<u32, Ring*>> rings;
+  {
+    std::lock_guard<std::mutex> lk(g_m);
+    rings = g_rings;
+  }
+  std::string out;
+  for (auto& r : rings) out += format("=== thread 0x%x ===\n", r.first) + dump_ring(r.second, max_entries);
+  return out;
+}
+std::string trace_ring_dump(u32 max_entries) { return dump_ring(t_ring, max_entries); }
+static std::string dump_ring(Ring* r, u32 max_entries) {
   if (!r) return std::string();
   std::string out = format("last guest calls/branches of this thread (oldest first; E=function entry, B=conditional branch with CR0..CR7 nibbles lt|gt|eq|so):\n");
   const u32 kRing = ring_size();

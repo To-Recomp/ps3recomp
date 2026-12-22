@@ -118,6 +118,7 @@ struct Runtime::Libs {
     bool initialised = false;
     PadState pad[7];
     u32 max_connect = 0;
+    u32 setting[7] = {};  // cellPadSetPortSetting flags: 1 = pressure values, 2 = sensor values
   } pad;
 
   // cellAudio

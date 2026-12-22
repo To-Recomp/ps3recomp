@@ -2,6 +2,7 @@
 #pragma once
 #include <functional>
 #include <memory>
+#include <chrono>
 #include <string>
 #include <vector>
 
@@ -24,6 +25,16 @@ struct Config {
   bool log_hle = false;
   bool trace_syscalls = false;
   bool skip_spurs_init = false;  // bring-up only: cellSpursInitialize*/Finalize succeed without an SPU (every other cellSpurs call still aborts)
+  // Scripted controller input (ps3-run --press / --stick): applied on top of the front end's pad state, at the given seconds since
+  // process start, so a front end publishing its own state cannot overwrite it.
+  struct PadScriptEvent {
+    bool stick = false;
+    u8 digital1 = 0, digital2 = 0;  // buttons (CellPad bit layout)
+    u8 lx = 128, ly = 128;          // 0..255, centre 128 (stick events)
+    double start = 0, hold = 0;     // seconds
+  };
+  std::vector<PadScriptEvent> pad_script;
+  std::vector<std::string> trace_hle;  // library function names (e.g. cellSaveDataListLoad2) logged with arguments and result, in the order called
   bool trace_sync = false;    // log every blocking/synchronising syscall (thread, arguments, result, elapsed time) and thread start/exit
   bool trace_fs = false;      // log every sys_fs call with path, arguments and result
   std::vector<std::pair<ea_t, u32>> watches;  // guest ranges reported on every read/write (page protection; see watch.hpp)
@@ -70,6 +81,7 @@ class Runtime {
   ProcessParam param;
   Memory mem;
   Vfs vfs;
+  const std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();  // pad script times are relative to this
   Kernel kernel;
   Dispatch dispatch;
   Hle hle;
@@ -112,7 +124,9 @@ class Runtime {
   std::function<void(const std::string&)> tty_sink;
 
   // Text report: syscalls issued, HLE functions called most (library, name, NID, calls), imports nobody implements.
-  std::string report(size_t top = 40);
+  // Racy guest call stack (lr + back chain) of a guest thread, for --sample.
+  std::string guest_stack(u64 tid);
+  std::string report(size_t top = 200);
 
   std::string game_title_id() const { return title_id_; }
   void set_title_id(const std::string& t) { title_id_ = t; }

@@ -161,6 +161,8 @@ class Kernel {
   // Called with a finished thread before its stack is released (used to free the TLS block).
   std::function<void(PpuThread&)> thread_exit_hook;
   size_t thread_count() const;
+  // Racy debug sample: (thread id, current lr) of every started guest thread (--sample finds what a stuck game is looping on).
+  void sample_lrs(std::vector<std::pair<u32, u32>>& out) const;
   // Makes every guest thread exit at its next scheduling point (ps3rt_poll_slow) and blocked waits keep waiting; used on exit.
   void request_shutdown();
   bool shutting_down() const { return shutdown_.load(); }

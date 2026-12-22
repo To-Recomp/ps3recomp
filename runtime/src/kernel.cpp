@@ -240,3 +240,11 @@ s32 KTimer::start(std::shared_ptr<KEventQueue> q, u64 source, u64 d1, u64 d2, u6
 }
 
 }  // namespace ps3rt
+
+namespace ps3rt {
+void Kernel::sample_lrs(std::vector<std::pair<u32, u32>>& out) const {
+  std::lock_guard<std::mutex> lk(tm_);
+  for (const auto& kv : threads_)
+    if (kv.second->ctx && kv.second->started) out.emplace_back(static_cast<u32>(kv.first), static_cast<u32>(kv.second->ctx->lr));
+}
+}  // namespace ps3rt

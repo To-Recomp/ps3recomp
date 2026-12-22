@@ -316,6 +316,38 @@ int main() {
     CHECK_EQ(m.r32(info + 4), 1u);    // one pad connected (port 0)
     CHECK_EQ(m.r32(info + 12), 1u);   // port_status[0] = CONNECTED
     CHECK_EQ(m.r32(info + 16), 0u);
+    // Scripted input (ps3-run --press/--stick) is applied on top of the front end state; pressure mode lengthens the data to 20 words
+    {
+      Config::PadScriptEvent press;
+      press.digital2 = 0x20;  // CIRCLE
+      press.start = 0;
+      press.hold = 1e9;
+      Config::PadScriptEvent stick;
+      stick.stick = true;
+      stick.lx = 0;
+      stick.ly = 255;
+      stick.start = 0;
+      stick.hold = 1e9;
+      Config::PadScriptEvent later;  // not active yet
+      later.digital1 = 0x01;
+      later.start = 1e8;
+      later.hold = 1.0;
+      t.rt->cfg.pad_script = {press, stick, later};
+      t.hle(x, "cellPadGetData", 0, d);
+      CHECK_EQ(m.r16(d + 4 + 3 * 2), 0x60);  // CROSS from the front end | CIRCLE from the script
+      CHECK_EQ(m.r16(d + 4 + 2 * 2), 0x18);  // the later SELECT is not active
+      CHECK_EQ(m.r16(d + 4 + 6 * 2), 0);     // scripted stick overrides the front end's left X
+      CHECK_EQ(m.r16(d + 4 + 7 * 2), 255);
+      CHECK_EQ(m.r32(d), 8u);
+      CHECK_EQ(static_cast<u32>(t.hle(x, "cellPadSetPortSetting", 0, 1)), 0u);  // pressure on
+      t.hle(x, "cellPadGetData", 0, d);
+      CHECK_EQ(m.r32(d), 20u);
+      CHECK_EQ(m.r16(d + 4 + (8 + 5) * 2), 0xFF);  // CIRCLE pressure
+      CHECK_EQ(m.r16(d + 4 + (8 + 6) * 2), 0xFF);  // CROSS pressure
+      CHECK_EQ(m.r16(d + 4 + (8 + 4) * 2), 0);     // TRIANGLE released
+      t.rt->cfg.pad_script.clear();
+      t.hle(x, "cellPadSetPortSetting", 0, 0);
+    }
     PadState gone;
     gone.connected = false;
     frontend_set_pad(*t.rt, 0, gone);

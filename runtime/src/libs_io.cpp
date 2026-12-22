@@ -54,13 +54,29 @@ u64 cellPadGetData(Args& a) {
   const u32 port = a.u32_(0);
   if (port >= p.max_connect || !a.ptr(1)) return R(CELL_PAD_ERROR_INVALID_PARAMETER);
   if (!a.mem.is_mapped(a.ptr(1), 132)) return R(CELL_EFAULT);
-  const PadState& s = p.pad[port];
+  PadState s = p.pad[port];
+  // Scripted input (Config::pad_script) is ORed on top of the real state; a stick event overrides the left stick while it is active.
+  {
+    const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - Runtime::get().started).count();
+    for (const auto& e : Runtime::get().cfg.pad_script) {
+      if (t < e.start || t >= e.start + e.hold) continue;
+      if (e.stick) {
+        s.left_x = e.lx;
+        s.left_y = e.ly;
+      } else {
+        s.digital1 |= e.digital1;
+        s.digital2 |= e.digital2;
+      }
+    }
+  }
   a.mem.fill(a.ptr(1), 0, 132);
   if (!s.connected) {
     a.mem.w32(a.ptr(1), 0);
     return R(CELL_OK);
   }
-  a.mem.w32(a.ptr(1), 8);  // default length: digital + four analog axes
+  // len follows the port setting like the real library: 8 words (digital + sticks), +12 pressure values, +4 sensor values
+  const u32 len = 8 + ((p.setting[port] & 1) ? 12 : 0) + ((p.setting[port] & 2) ? 4 : 0);
+  a.mem.w32(a.ptr(1), len);
   const ea_t b = a.ptr(1) + 4;
   a.mem.w16(b + 2 * 2, s.digital1);
   a.mem.w16(b + 3 * 2, s.digital2);
@@ -68,6 +84,17 @@ u64 cellPadGetData(Args& a) {
   a.mem.w16(b + 5 * 2, s.right_y);
   a.mem.w16(b + 6 * 2, s.left_x);
   a.mem.w16(b + 7 * 2, s.left_y);
+  if (p.setting[port] & 1) {
+    // pressure: RIGHT LEFT UP DOWN TRIANGLE CIRCLE CROSS SQUARE L1 R1 L2 R2 (0..255)
+    const u8 d1 = static_cast<u8>(s.digital1), d2 = static_cast<u8>(s.digital2);
+    const u16 pr[12] = {u16(d1 & 0x20 ? 0xFF : 0), u16(d1 & 0x80 ? 0xFF : 0), u16(d1 & 0x10 ? 0xFF : 0), u16(d1 & 0x40 ? 0xFF : 0),
+                        u16(d2 & 0x10 ? 0xFF : 0), u16(d2 & 0x20 ? 0xFF : 0), u16(d2 & 0x40 ? 0xFF : 0), u16(d2 & 0x80 ? 0xFF : 0),
+                        u16(d2 & 0x04 ? 0xFF : 0), u16(d2 & 0x08 ? 0xFF : 0), u16(d2 & 0x01 ? 0xFF : 0), u16(d2 & 0x02 ? 0xFF : 0)};
+    for (int i = 0; i < 12; ++i) a.mem.w16(b + (8 + i) * 2, pr[i]);
+  }
+  if (p.setting[port] & 2) {  // sensors at rest: X 512, Y 512, Z 512 (+gravity), gyro 512
+    for (int i = 0; i < 4; ++i) a.mem.w16(b + (((p.setting[port] & 1) ? 20 : 8) + i) * 2, 512);
+  }
   return R(CELL_OK);
 }
 
@@ -108,6 +135,7 @@ u64 cellPadSetPortSetting(Args& a) {
   std::lock_guard<std::mutex> lk(p.m);
   if (!p.initialised) return R(CELL_PAD_ERROR_UNINITIALIZED);
   if (a.u32_(0) >= p.max_connect) return R(CELL_PAD_ERROR_INVALID_PARAMETER);
+  p.setting[a.u32_(0)] = a.u32_(1);
   return R(CELL_OK);
 }
 

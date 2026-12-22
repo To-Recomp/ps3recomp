@@ -14,6 +14,8 @@ std::string guest_backtrace(Memory& mem, const PPCContext* c);
 // that window are missed. Linux/x86-64 reports whether the access was a write; elsewhere it says "access".
 // Last entries of the calling thread's call/branch trace ring (empty unless the generated code was instrumented).
 std::string trace_ring_dump(u32 max_entries);
+// The same for every thread that logged (ps3-run --exit-after prints it when PS3RT_TRACE_DUMP is set).
+std::string trace_ring_dump_all(u32 max_entries);
 
 bool watch_add(Runtime& rt, ea_t ea, u32 len);
 // Called from the fault handlers; true when the fault was a watch hit (execution resumes).

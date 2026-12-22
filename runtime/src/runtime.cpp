@@ -417,6 +417,11 @@ int Runtime::run_main(const std::vector<std::string>& argv) {
   return static_cast<int>(code);
 }
 
+std::string Runtime::guest_stack(u64 tid) {
+  auto t = kernel.thread(tid);
+  return t && t->ctx ? guest_backtrace(mem, t->ctx.get()) : std::string("(no such thread)\n");
+}
+
 std::string Runtime::report(size_t top) {
   std::string out = format("syscalls issued: %llu, guest threads alive: %zu\n", static_cast<unsigned long long>(syscalls_.load()),
                            kernel.thread_count());
@@ -433,6 +438,7 @@ std::string Runtime::report(size_t top) {
   for (const HleEntry* e : un)
     out += format("  %s::%s (NID 0x%08x)%s\n", e->library.c_str(), e->name.empty() ? "?" : e->name.c_str(), e->nid,
                   e->calls.load() ? "  CALLED" : "");
+  if (const char* d = std::getenv("PS3RT_TRACE_DUMP")) out += trace_ring_dump_all(static_cast<u32>(std::strtoul(d, nullptr, 0)));
   return out;
 }
 
@@ -476,6 +482,17 @@ void ps3rt_call_indirect(PPCContext& ctx, uint8_t* base, uint32_t ea) {
           e->name.empty() ? "?" : e->name.c_str(), static_cast<unsigned long long>(ctx.r[3].u64),
           static_cast<unsigned long long>(ctx.r[4].u64), static_cast<unsigned long long>(ctx.r[5].u64),
           static_cast<unsigned long long>(ctx.r[6].u64), static_cast<unsigned long long>(ctx.lr));
+    if (e && !R.cfg.trace_hle.empty() && std::find(R.cfg.trace_hle.begin(), R.cfg.trace_hle.end(), e->name) != R.cfg.trace_hle.end()) {
+      log(LogLevel::Info, "[hle] t%u %s(0x%llx, 0x%llx, 0x%llx, 0x%llx, 0x%llx, 0x%llx) lr=0x%llx", ctx.thread_id, e->name.c_str(),
+          static_cast<unsigned long long>(ctx.r[3].u64), static_cast<unsigned long long>(ctx.r[4].u64), static_cast<unsigned long long>(ctx.r[5].u64),
+          static_cast<unsigned long long>(ctx.r[6].u64), static_cast<unsigned long long>(ctx.r[7].u64), static_cast<unsigned long long>(ctx.r[8].u64),
+          static_cast<unsigned long long>(ctx.lr));
+      const u64 lr = ctx.lr;
+      fn(ctx, base);
+      log(LogLevel::Info, "[hle] t%u %s -> 0x%llx (lr=0x%llx)", ctx.thread_id, e->name.c_str(), static_cast<unsigned long long>(ctx.r[3].u64),
+          static_cast<unsigned long long>(lr));
+      return;
+    }
   }
   fn(ctx, base);
 }

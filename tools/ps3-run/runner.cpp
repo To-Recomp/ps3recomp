@@ -1,3 +1,5 @@
+#include <map>
+#include <algorithm>
 #include "runner.hpp"
 
 #include <atomic>
@@ -34,9 +36,13 @@ void usage() {
                "  --gpu rsx|null      rsx: OpenGL RSX (default; a window when the SDL front end is built in, offscreen with --headless)\n"
                "                      null: bring-up GPU, consumes the FIFO, completes flips at 60 Hz, draws nothing\n"
                "  --null-gpu          same as --gpu null\n"
-               "  --screenshot S FILE after S seconds write the last presented frame to FILE (PNG)\n"
+               "  --screenshot S FILE after S seconds write the last presented frame to FILE (PNG; repeatable)\n"
                "  --bringup-skip-spurs  cellSpursInitialize/Finalize succeed without SPU (bring-up only; later SPURS calls still abort)\n"
                "  --log-hle           log every library function call\n"
+               "  --press BTN SEC HOLD  hold a button from SEC seconds for HOLD seconds (CROSS CIRCLE SQUARE TRIANGLE START SELECT L1 L2 R1 R2 L3 R3 UP DOWN LEFT RIGHT; repeatable)\n"
+               "  --stick LX LY SEC HOLD  push the left stick (0..255, 128 = centre) from SEC for HOLD seconds\n"
+               "  --sample SEC        after SEC seconds sample every guest thread's lr for 2 s and print the most frequent (what is a stuck game looping on)\n"
+               "  --trace-hle NAME[,NAME]  log the named library functions with arguments and result\n"
                "  --trace-sync        log blocking syscalls (thread, arguments, result, elapsed us) and thread start/exit\n"
                "  --trace-fs          log every file system operation (path, arguments, result)\n"
                "  --watch ADDR[:LEN]  report every guest read/write of the range with the guest call stack (repeatable; page protection)\n"
@@ -120,8 +126,8 @@ int ps3rt_run_main(int argc, char** argv) {
   cfg.headless = false;
   std::string game;
   bool use_null_gpu = false, force_rsx = false, stats = false;
-  double exit_after = 0, screenshot_after = 0;
-  std::string screenshot_file;
+  double exit_after = 0, sample_at = 0;
+  std::vector<std::pair<double, std::string>> screenshots;  // seconds since start, file
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     auto need = [&](const char* name) -> const char* {
@@ -143,11 +149,48 @@ int ps3rt_run_main(int argc, char** argv) {
       else { std::fprintf(stderr, "--gpu takes rsx or null\n"); return 2; }
     }
     else if (a == "--screenshot") {
-      screenshot_after = std::atof(need("--screenshot"));
-      screenshot_file = need("--screenshot");
+      const double sec = std::atof(need("--screenshot"));
+      screenshots.emplace_back(sec, need("--screenshot"));
     }
     else if (a == "--bringup-skip-spurs") cfg.skip_spurs_init = true;
     else if (a == "--log-hle") cfg.log_hle = true;
+    else if (a == "--press") {
+      Config::PadScriptEvent e;
+      const std::string b = need("--press");
+      static const struct { const char* n; int d; u8 m; } kBtn[] = {
+          {"SELECT", 1, 0x01}, {"L3", 1, 0x02}, {"R3", 1, 0x04}, {"START", 1, 0x08}, {"UP", 1, 0x10}, {"RIGHT", 1, 0x20}, {"DOWN", 1, 0x40}, {"LEFT", 1, 0x80},
+          {"L2", 2, 0x01}, {"R2", 2, 0x02}, {"L1", 2, 0x04}, {"R1", 2, 0x08}, {"TRIANGLE", 2, 0x10}, {"CIRCLE", 2, 0x20}, {"CROSS", 2, 0x40}, {"SQUARE", 2, 0x80}};
+      bool found = false;
+      for (const auto& k : kBtn)
+        if (b == k.n) {
+          (k.d == 1 ? e.digital1 : e.digital2) = k.m;
+          found = true;
+        }
+      if (!found) { std::fprintf(stderr, "--press: unknown button %s\n", b.c_str()); return 2; }
+      e.start = std::atof(need("--press"));
+      e.hold = std::atof(need("--press"));
+      cfg.pad_script.push_back(e);
+    }
+    else if (a == "--stick") {
+      Config::PadScriptEvent e;
+      e.stick = true;
+      e.lx = static_cast<u8>(std::atoi(need("--stick")));
+      e.ly = static_cast<u8>(std::atoi(need("--stick")));
+      e.start = std::atof(need("--stick"));
+      e.hold = std::atof(need("--stick"));
+      cfg.pad_script.push_back(e);
+    }
+    else if (a == "--sample") sample_at = std::atof(need("--sample"));
+    else if (a == "--trace-hle") {
+      std::string v = need("--trace-hle");
+      size_t pos = 0;
+      while (pos <= v.size()) {
+        const size_t c = v.find(',', pos);
+        cfg.trace_hle.push_back(v.substr(pos, c == std::string::npos ? std::string::npos : c - pos));
+        if (c == std::string::npos) break;
+        pos = c + 1;
+      }
+    }
     else if (a == "--trace-sync") cfg.trace_sync = true;
     else if (a == "--trace-fs") cfg.trace_fs = true;
     else if (a == "--watch") {
@@ -278,25 +321,54 @@ int ps3rt_run_main(int argc, char** argv) {
       }
     });
   }
-  std::thread shot;
-  if (rsx_gpu && screenshot_after > 0 && !screenshot_file.empty()) {
-    shot = std::thread([&] {
-      const auto until = std::chrono::steady_clock::now() + std::chrono::duration<double>(screenshot_after);
+  std::thread sampler;
+  if (sample_at > 0) {
+    sampler = std::thread([&] {
+      const auto until = std::chrono::steady_clock::now() + std::chrono::duration<double>(sample_at);
       while (!done && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(20));
-      for (int tries = 0; !done && tries < 150; ++tries) {
-        rsx::FramePixels f;
-        if (rsx_gpu->read_last_frame(f) && f.width) {
-          std::string err;
-          if (rsx::write_png(screenshot_file, f.width, f.height, f.rgba.data(), err))
-            std::fprintf(stderr, "[ps3rt] screenshot %ux%u written to %s (%llu frames presented, %llu draw calls)\n", f.width, f.height, screenshot_file.c_str(),
-                         static_cast<unsigned long long>(rsx_gpu->frames_presented()), static_cast<unsigned long long>(rsx_gpu->draw_calls()));
-          else
-            std::fprintf(stderr, "[ps3rt] screenshot failed: %s\n", err.c_str());
-          return;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+      std::map<std::pair<u32, u32>, int> hist;
+      for (int i = 0; i < 400 && !done; ++i) {
+        std::vector<std::pair<u32, u32>> v;
+        rt.kernel.sample_lrs(v);
+        for (auto& p : v) ++hist[p];
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
       }
-      std::fprintf(stderr, "[ps3rt] no frame was presented: no screenshot written\n");
+      std::vector<std::pair<int, std::pair<u32, u32>>> sorted;
+      for (auto& kv : hist) sorted.push_back({kv.second, kv.first});
+      std::sort(sorted.rbegin(), sorted.rend());
+      std::fprintf(stderr, "[ps3rt] lr samples (count, thread, lr):\n");
+      for (size_t i = 0; i < sorted.size() && i < 25; ++i)
+        std::fprintf(stderr, "  %4d  t0x%x  lr=0x%08x\n", sorted[i].first, sorted[i].second.first, sorted[i].second.second);
+      std::vector<std::pair<u32, u32>> v;
+      rt.kernel.sample_lrs(v);
+      for (auto& p : v) std::fprintf(stderr, "thread 0x%x: %s", p.first, rt.guest_stack(p.first).c_str());
+    });
+  }
+  std::thread shot;
+  if (rsx_gpu && !screenshots.empty()) {
+    std::sort(screenshots.begin(), screenshots.end());
+    shot = std::thread([&] {
+      const auto t0 = std::chrono::steady_clock::now();
+      for (const auto& sc : screenshots) {
+        const auto until = t0 + std::chrono::duration<double>(sc.first);
+        while (!done && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        bool ok = false;
+        for (int tries = 0; !done && !ok && tries < 150; ++tries) {
+          rsx::FramePixels f;
+          if (rsx_gpu->read_last_frame(f) && f.width) {
+            std::string err;
+            if (rsx::write_png(sc.second, f.width, f.height, f.rgba.data(), err))
+              std::fprintf(stderr, "[ps3rt] screenshot %ux%u written to %s (%llu frames presented, %llu draw calls)\n", f.width, f.height, sc.second.c_str(),
+                           static_cast<unsigned long long>(rsx_gpu->frames_presented()), static_cast<unsigned long long>(rsx_gpu->draw_calls()));
+            else
+              std::fprintf(stderr, "[ps3rt] screenshot failed: %s\n", err.c_str());
+            ok = true;
+          } else {
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+          }
+        }
+        if (!ok && !done) std::fprintf(stderr, "[ps3rt] no frame was presented: no screenshot %s written\n", sc.second.c_str());
+      }
     });
   }
 #if defined(PS3RT_SDL)
@@ -306,6 +378,7 @@ int ps3rt_run_main(int argc, char** argv) {
 #endif
   guest.join();
   if (shot.joinable()) shot.join();
+  if (sampler.joinable()) sampler.join();
   if (watchdog.joinable()) watchdog.join();
   rt.gpu->shutdown();  // before the window goes away
 #if defined(PS3RT_SDL)

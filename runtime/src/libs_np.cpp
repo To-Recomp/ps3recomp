@@ -119,7 +119,7 @@ u64 sceNpTrophyRegisterContext(Args& a) {
   if (r < 0) return R(0x8002291b);  // SCE_NP_TROPHY_ERROR_PROCESSING_ABORTED
   auto& s = L().sysutil;
   std::lock_guard<std::mutex> lk(s.m);
-  for (u32 st : {5u, 6u, 7u, 8u}) {
+  for (u32 st : {5u, 6u, 7u, 8u, 3u}) {  // SETUP, PROGRESS, FINALIZE, COMPLETE, then INSTALLED (the state the game polls for)
     SysutilPending p;
     p.slot_event = false;
     p.func = cb;

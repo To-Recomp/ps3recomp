@@ -108,11 +108,14 @@ void Kernel::thread_body(std::shared_ptr<PpuThread> t) {
   ctx.r[13].u64 = t->tls;
   ctx.msr = 0x8000000000008000ull;
   u64 code = 0;
+  const bool tr = Runtime::try_get() && Runtime::try_get()->cfg.trace_sync;
+  if (tr) log(LogLevel::Info, "[sync] thread t%u start: opd=0x%08x arg=0x%llx sp=0x%llx tls=0x%llx prio=%d", ctx.thread_id, t->entry_opd, static_cast<unsigned long long>(t->arg0), static_cast<unsigned long long>(ctx.r[1].u64), static_cast<unsigned long long>(t->tls), static_cast<int>(t->prio));
   try {
     code = run_guest(ctx, t->entry_opd, t->arg0, t->arg1);
   } catch (const ThreadExit& e) {
     code = e.code;
   }
+  if (tr) log(LogLevel::Info, "[sync] thread t%u exit code=0x%llx", ctx.thread_id, static_cast<unsigned long long>(code));
   if (thread_exit_hook) thread_exit_hook(*t);
   bool release = false;
   {

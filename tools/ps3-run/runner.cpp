@@ -37,6 +37,7 @@ void usage() {
                "  --screenshot S FILE after S seconds write the last presented frame to FILE (PNG)\n"
                "  --bringup-skip-spurs  cellSpursInitialize/Finalize succeed without SPU (bring-up only; later SPURS calls still abort)\n"
                "  --log-hle           log every library function call\n"
+               "  --trace-sync        log blocking syscalls (thread, arguments, result, elapsed us) and thread start/exit\n"
                "  --trace-fs          log every file system operation (path, arguments, result)\n"
                "  --watch ADDR[:LEN]  report every guest read/write of the range with the guest call stack (repeatable; page protection)\n"
                "  --trace-syscalls    log every lv2 syscall and its result\n"
@@ -146,6 +147,7 @@ int ps3rt_run_main(int argc, char** argv) {
     }
     else if (a == "--bringup-skip-spurs") cfg.skip_spurs_init = true;
     else if (a == "--log-hle") cfg.log_hle = true;
+    else if (a == "--trace-sync") cfg.trace_sync = true;
     else if (a == "--trace-fs") cfg.trace_fs = true;
     else if (a == "--watch") {
       const std::string v = need("--watch");

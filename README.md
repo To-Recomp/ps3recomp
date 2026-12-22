@@ -55,7 +55,7 @@ What a translated program links against: guest memory, the lv2 kernel, the libra
 talks to it through `include/ps3rt/abi.hpp` (`ps3rt_call_indirect`, `ps3rt_syscall`, `ps3rt_register_hle`...).
 
 ```
-ps3-run <PS3_GAME dir> [--bdvd <dir>] [--user-dir <dir>] [--headless] [--gpu rsx|null] [--null-gpu] [--screenshot <s> <file.png>] [--log-hle] [--trace-syscalls] [--trace-fs] [--watch ADDR[:LEN]] [--stats] [--exit-after <s>]
+ps3-run <PS3_GAME dir> [--bdvd <dir>] [--user-dir <dir>] [--headless] [--gpu rsx|null] [--null-gpu] [--screenshot <s> <file.png>] [--log-hle] [--trace-syscalls] [--trace-fs] [--trace-sync] [--watch ADDR[:LEN]] [--stats] [--exit-after <s>]
 
 Debugging: `--trace-fs` logs every file operation (path, arguments, result). `--watch ADDR[:LEN]` (repeatable) reports every guest read and write of a range with the guest call stack; it uses page protection (a fault handler on Linux, a vectored handler on Windows), re-arms a page about 0.5 ms after a hit, so accesses by other threads in that window are missed, and arms ranges that are not mapped yet once the guest maps them. A fatal error, a fault and `sys_process_exit` with a non-zero status print the guest call stack of the thread (return addresses from the r1 back chain).
 ```

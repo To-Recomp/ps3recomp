@@ -24,6 +24,7 @@ struct Config {
   bool log_hle = false;
   bool trace_syscalls = false;
   bool skip_spurs_init = false;  // bring-up only: cellSpursInitialize*/Finalize succeed without an SPU (every other cellSpurs call still aborts)
+  bool trace_sync = false;    // log every blocking/synchronising syscall (thread, arguments, result, elapsed time) and thread start/exit
   bool trace_fs = false;      // log every sys_fs call with path, arguments and result
   std::vector<std::pair<ea_t, u32>> watches;  // guest ranges reported on every read/write (page protection; see watch.hpp)
   bool crash_report = false;  // print Runtime::report() when a fault kills the process (best effort)

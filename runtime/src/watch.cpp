@@ -3,6 +3,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <thread>
@@ -29,6 +30,8 @@ std::string guest_backtrace(Memory& mem, const PPCContext* c) {
     out += format("  #%d  0x%08x  (frame at 0x%08x)\n", i, mem.r32(back + 16 + 4), back);
     sp = back;
   }
+  const char* n = std::getenv("PS3RT_TRACE_DUMP");
+  out += trace_ring_dump(n ? static_cast<u32>(std::strtoul(n, nullptr, 0)) : 300);
   return out;
 }
 

@@ -12,6 +12,9 @@ std::string guest_backtrace(Memory& mem, const PPCContext* c);
 // Watches [ea, ea+len): every read and write is logged with the guest thread, lr and call stack (the first 64 accesses). Page
 // protection based: the page is opened for a moment after each hit and re-armed by a helper thread, so accesses from other threads in
 // that window are missed. Linux/x86-64 reports whether the access was a write; elsewhere it says "access".
+// Last entries of the calling thread's call/branch trace ring (empty unless the generated code was instrumented).
+std::string trace_ring_dump(u32 max_entries);
+
 bool watch_add(Runtime& rt, ea_t ea, u32 len);
 // Called from the fault handlers; true when the fault was a watch hit (execution resumes).
 bool watch_fault(u64 host_addr, bool is_write, bool write_known);

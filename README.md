@@ -57,6 +57,8 @@ talks to it through `include/ps3rt/abi.hpp` (`ps3rt_call_indirect`, `ps3rt_sysca
 ```
 ps3-run <PS3_GAME dir> [--bdvd <dir>] [--user-dir <dir>] [--headless] [--gpu rsx|null] [--null-gpu] [--screenshot <s> <file.png>] [--log-hle] [--trace-syscalls] [--trace-fs] [--trace-sync] [--watch ADDR[:LEN]] [--stats] [--exit-after <s>]
 
+
+Call/branch tracing (opt-in, no change to the generator): `tools/ps3_instrument.py <gen dir> <out dir> MODULE[:LO-HI] ... [--branches]` writes a copy of the generated code in which every function entry (and with `--branches` every conditional branch, with CR0..CR7) of the named modules is logged into a per-thread ring buffer; build that copy instead of the original. The last entries (`PS3RT_TRACE_DUMP=<n>`, default 300) are printed with the guest call stack on a fatal error, a guest fault or a non-zero exit.
 Debugging: `--trace-fs` logs every file operation (path, arguments, result). `--watch ADDR[:LEN]` (repeatable) reports every guest read and write of a range with the guest call stack; it uses page protection (a fault handler on Linux, a vectored handler on Windows), re-arms a page about 0.5 ms after a hit, so accesses by other threads in that window are missed, and arms ranges that are not mapped yet once the guest maps them. A fatal error, a fault and `sys_process_exit` with a non-zero status print the guest call stack of the thread (return addresses from the r1 back chain).
 ```
 

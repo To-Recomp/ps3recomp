@@ -1,0 +1,73 @@
+// Per-thread ring buffers behind the opt-in call/branch instrumentation of generated code (tools/ps3_instrument.py inserts
+// ps3rt_trace_enter / ps3rt_trace_branch calls). The last entries of the failing thread are printed on a fatal error, a fault or a
+// non-zero process exit (see guest_backtrace).
+#include <cstdlib>
+#include <memory>
+#include <mutex>
+
+#include "ps3rt/abi.hpp"
+#include "watch.hpp"
+
+namespace ps3rt {
+namespace {
+struct Entry {
+  u32 kind;  // 1 = function entry, 2 = conditional branch
+  u32 addr;
+  u32 lr;
+  u32 cr;    // 8 x (lt gt eq so) nibbles, CR0 in the top nibble
+  u64 r3, r4, r5, r6;
+  u64 ctr;
+};
+constexpr u32 kRing = 1u << 14;
+struct Ring {
+  Entry e[kRing];
+  u32 head = 0;
+};
+thread_local Ring* t_ring = nullptr;
+std::mutex g_m;
+
+Ring* ring() {
+  if (!t_ring) {
+    t_ring = new Ring;  // lives until process end: the dump may run after the thread exits
+  }
+  return t_ring;
+}
+u32 pack_cr(const PPCContext& c) {
+  u32 v = 0;
+  for (int i = 0; i < 8; ++i) v = (v << 4) | (u32(c.cr[i].lt & 1) << 3) | (u32(c.cr[i].gt & 1) << 2) | (u32(c.cr[i].eq & 1) << 1) | u32(c.cr[i].so & 1);
+  return v;
+}
+}  // namespace
+
+std::string trace_ring_dump(u32 max_entries) {
+  Ring* r = t_ring;
+  if (!r) return std::string();
+  std::string out = format("last guest calls/branches of this thread (oldest first; E=function entry, B=conditional branch with CR0..CR7 nibbles lt|gt|eq|so):\n");
+  const u32 n = r->head < kRing ? r->head : kRing;
+  const u32 take = n < max_entries ? n : max_entries;
+  for (u32 i = n - take; i < n; ++i) {
+    const Entry& e = r->e[(r->head - n + i) & (kRing - 1)];
+    if (e.kind == 1)
+      out += format("  E 0x%08x lr=0x%08x r3=0x%llx r4=0x%llx r5=0x%llx r6=0x%llx\n", e.addr, e.lr, static_cast<unsigned long long>(e.r3),
+                    static_cast<unsigned long long>(e.r4), static_cast<unsigned long long>(e.r5), static_cast<unsigned long long>(e.r6));
+    else
+      out += format("  B 0x%08x cr=%08x ctr=0x%llx r3=0x%llx r4=0x%llx\n", e.addr, e.cr, static_cast<unsigned long long>(e.ctr),
+                    static_cast<unsigned long long>(e.r3), static_cast<unsigned long long>(e.r4));
+  }
+  return out;
+}
+}  // namespace ps3rt
+
+extern "C++" void ps3rt_trace_enter(PPCContext& ctx, uint32_t addr) {
+  using namespace ps3rt;
+  Ring* r = ring();
+  Entry& e = r->e[r->head++ & (kRing - 1)];
+  e = {1, addr, static_cast<u32>(ctx.lr), 0, ctx.r[3].u64, ctx.r[4].u64, ctx.r[5].u64, ctx.r[6].u64, 0};
+}
+
+extern "C++" void ps3rt_trace_branch(PPCContext& ctx, uint32_t addr) {
+  using namespace ps3rt;
+  Ring* r = ring();
+  Entry& e = r->e[r->head++ & (kRing - 1)];
+  e = {2, addr, static_cast<u32>(ctx.lr), pack_cr(ctx), ctx.r[3].u64, ctx.r[4].u64, 0, 0, ctx.ctr.u64};
+}

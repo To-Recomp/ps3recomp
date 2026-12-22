@@ -1,0 +1,25 @@
+# Instruction semantics: hand-computed cases (ppu_cases.txt) are translated by the emitter, compiled and run.
+add_executable(ppu-testgen ppu_testgen.cpp)
+target_link_libraries(ppu-testgen PRIVATE ps3ppu)
+ps3_warnings(ppu-testgen)
+
+add_custom_command(
+  OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/ppu_cases_gen.cpp
+  COMMAND ppu-testgen ${CMAKE_CURRENT_SOURCE_DIR}/ppu_cases.txt ${CMAKE_CURRENT_BINARY_DIR}/ppu_cases_gen.cpp
+  DEPENDS ppu-testgen ${CMAKE_CURRENT_SOURCE_DIR}/ppu_cases.txt
+  COMMENT "Generating PPU instruction tests")
+add_executable(test_ppu_cases ${CMAKE_CURRENT_BINARY_DIR}/ppu_cases_gen.cpp)
+target_link_libraries(test_ppu_cases PRIVATE ps3rt_abi)
+if(NOT MSVC)
+  target_compile_options(test_ppu_cases PRIVATE -O1 -Wall -Wno-unused-label -Wno-unused-variable -Wno-misleading-indentation -Wno-parentheses)
+else()
+  target_compile_options(test_ppu_cases PRIVATE /W3 /bigobj)
+endif()
+add_test(NAME ppu_cases COMMAND test_ppu_cases)
+
+# The decoder against LLVM's assembler (skipped when llvm-mc is not installed).
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND)
+  add_test(NAME ppu_roundtrip_fuzz COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/ppu_roundtrip.py $<TARGET_FILE:ppu-dis> --fuzz 40)
+  set_tests_properties(ppu_roundtrip_fuzz PROPERTIES SKIP_RETURN_CODE 77)
+endif()

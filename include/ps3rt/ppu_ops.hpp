@@ -269,3 +269,19 @@ PS3RT_INLINE uint64_t ppc_fctid(double x, unsigned rn)
 PS3RT_INLINE double ppc_fsel(double a, double b, double c) { return a >= 0.0 ? c : b; }
 PS3RT_INLINE double ppc_fres(double x) { return ppc_f32(1.0 / x); }
 PS3RT_INLINE double ppc_frsqrte(double x) { return 1.0 / std::sqrt(x); }
+
+PS3RT_INLINE double ppc_lfs(uint32_t bits) { float f; std::memcpy(&f, &bits, 4); return double(f); }
+PS3RT_INLINE uint32_t ppc_stfs(double x) { float f = float(x); uint32_t b; std::memcpy(&b, &f, 4); return b; }
+PS3RT_INLINE double ppc_fmadd(double a, double c, double b) { return std::fma(a, c, b); }
+PS3RT_INLINE double ppc_fmadds(double a, double c, double b) { return double(std::fmaf(float(a), float(c), float(b))); }
+PS3RT_INLINE bool ppc_mulld_ov(int64_t a, int64_t b)
+{
+    uint64_t lo = uint64_t(a) * uint64_t(b);
+    return uint64_t(ppc_mulhd(a, b)) != (int64_t(lo) < 0 ? ~0ull : 0ull);
+}
+// tw/td trap conditions (TO field, IBM bit order: 16 lt, 8 gt, 4 eq, 2 ltu, 1 gtu)
+PS3RT_INLINE bool ppc_trap_cond(unsigned to, int64_t a, int64_t b)
+{
+    return ((to & 16) && a < b) || ((to & 8) && a > b) || ((to & 4) && a == b) || ((to & 2) && uint64_t(a) < uint64_t(b)) ||
+           ((to & 1) && uint64_t(a) > uint64_t(b));
+}

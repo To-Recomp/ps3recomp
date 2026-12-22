@@ -323,3 +323,4 @@ extern void ps3rt_register_hle(const char* library, uint32_t nid, PPCFunc* fn);
 #define PS3RT_POLL() do { if (PS3RT_UNLIKELY(--ctx.poll <= 0)) ps3rt_poll_slow(ctx, base); } while (0)
 
 #include "ppu_ops.hpp"
+#include "ppu_vec.hpp"

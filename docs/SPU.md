@@ -92,11 +92,28 @@ That is after SPURS use; the empty string is not a SPURS result (cause not found
 
 SPU interpreter throughput (synthetic integer/load/store loop, Release, one host thread): about 310 million SPU instructions per second. Not measured on the Sofdec image (the movie path is not reached).
 
+### Job queues (cellSpursJq), as implemented
+
+Used by MOVIESOUND (CRI audio, the movie player's decoder jobs use the same runtime). `_cellSpursCreateJobQueueWithJobDescriptorPool(rev, sdk, spurs, jobQueue, attr, pool, ...)` takes the
+game's own second SPURS instance (`cellSpursInitializeWithAttribute` on 0x316d0080 in the observed run), `Port2Create(port, jobQueue)`, pushes `(port, descriptor, size)`; `Port2Sync` waits for the
+jobs of the port. A job queue is a workload of the SPURS kernel (priority 1, one SPU at a time so jobs run in push order); its SPU threads pop host side descriptors (`SpursJobQueue`).
+The PPU visible memory of the queue and port is opaque to the game and is not written; what the game observes are the effects of the jobs (DMA, atomics, completion records in cellSync queues).
+Descriptor layout, derived from the observed descriptors and the job binaries: `+0 u64 eaBinary`, `+8 u16 size of the binary in 16 byte units`, `+0x18 u32 size of the scratch buffer` (128 KiB in the
+CRI jobs), user data from `+0x30` (CRI: the cellSync queue for completion records, input/output EAs, sizes).
+Job binary ("JOBCRT Ver14", position independent, `bi $0` returns): +0x00 16 byte header, entries at +0x10 and +0x18 (branches into the C runtime), `JOBCRT` tag and sizes at +0x30..+0x5F (memory size at
++0x3C). Run state used by the game's runtime, found by running the binaries and reading their code: binary at LS 0x3000, r1 = 0x3FFF0, r0 = a `stop` trampoline of the SPURS kernel, r3 = job context,
+r4 = copy of the descriptor in LS; context word +0x14 = LS address of the descriptor, +0x1C = LS address of the scratch buffer (the runtime carves it into 2 KiB blocks), +0x24 = DMA tag; the SPURS kernel
+context (spurs EA at LS 0x1C0, spu number 0x1C8, trace buffer 0x210) must exist; the runtime sets `wklSignal` bits in the CellSpurs line through it. Other context words are not read by these jobs.
+`cellSyncQueue` is used for completion records: the PPU HLE uses the real CellSyncQueue layout (24 bit positions, in-progress bytes, u64 buffer) under the SPU reservation mutex.
+Verification: all CRI jobs of the first 150 s of the real game run to completion (about 160 jobs per second, 33 thousand SPU instructions each, 214 MIPS measured per SPU thread, about 5 percent of one host core);
+the mixed audio output (`cellAudio` ring) is real signal, RMS 0.05..0.08, peak 0.2..0.3, no NaN. An unloadable binary, a descriptor outside memory or a job that stops abnormally ends the run with a message.
+Debugging: `PS3RT_SPU_LSWATCH=lo-hex-hi-hex` (LS access trace and the last 48 pcs of a failing job), `PS3RT_SPU_STATS=1` (job throughput), `PS3RT_SPU_TRACE=1`.
+
 ## 6. Open issues, in order of importance
 
-1. **cellSpursJq job queues** (MOVIESOUND, not reached yet): create/destroy/sync succeed, pushes abort with a dump of the first 64 bytes of the job. Format and the SPU side kernel are unknown.
+1. **cellSpursJq beyond the CRI jobs**: only jobs with a plain descriptor were seen; job lists, sync/flush pushes, job semaphores and `eaHigherPriorityJob` style dependencies are not implemented (those functions are not imported by the game).
 2. **`CellSpursQueue`** (SubTaskSkin / SubTaskAnimation work queues): init and attach succeed, `cellSpursQueuePushBody` aborts with a message. The layout is not the LFQueue one (the pop code of the TLGRAPHIC
    image reads the direction at +0x1C and uses a different counter layout); it must be derived from `tlg` image function at LS 0x8838 before the first push.
 3. **Performance**: about 310 MIPS per SPU thread; the Sofdec decoder is untested. A block translator or SIMD paths are the next step if movies stutter.
-4. The abort in font loading (above).
+4. The font-loading abort of the previous run no longer occurs (fixed in the front end); the run now stays up for 150 s with about 60 frames per second of flips.
 5. `sys_spu_initialize` is PsRuntime's. SPURS kernel threads poll with a 1 ms wait besides `wake()`.

@@ -40,8 +40,13 @@ u64 _sys_process_get_paramsfo(Args& a) {
 
 u64 _sys_ppu_thread_exit(Args& a) { throw ThreadExit{a.u64_(0)}; }
 
+// Games spin on yield (lock; check; unlock; yield) waiting for another thread. On the console the yielding thread gives its core to
+// the other thread; here every guest thread has its own host core, so a long run of yields is turned into short sleeps instead of
+// burning the core (about 1M yields per second were measured in the title and movie code).
 u64 sys_ppu_thread_yield(Args&) {
-  std::this_thread::yield();
+  static thread_local u32 run = 0;
+  if ((++run & 15) == 0) std::this_thread::sleep_for(std::chrono::microseconds(50));
+  else std::this_thread::yield();
   return R(CELL_OK);
 }
 

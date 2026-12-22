@@ -937,6 +937,9 @@ u64 cellSpursJoinJobQueue(Args& a) {
 }
 u64 jq_push(Args& a, bool copy) {
   // (port2, job descriptor, size of the descriptor, ...)
+  // Bring-up switch for graphics work only: PS3RT_SPURS_DROP_JQ_JOBS=1 accepts the job and never runs it (the job's work does not happen).
+  static const bool drop = std::getenv("PS3RT_SPURS_DROP_JQ_JOBS") != nullptr;
+  if (drop) return 0;
   JqObj j;
   if (!jq_find(a.ptr(0), &j)) return E(CELL_SPURS_CORE_ERROR_STAT);
   const u32 ea = a.ptr(1), size = a.u32_(2);

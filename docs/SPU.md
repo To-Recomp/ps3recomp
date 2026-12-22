@@ -86,8 +86,7 @@ was checked against an independent LZMA decoder (Python `lzma`, raw LZMA1 lc3 lp
 Facts that were needed to get there (all from the task images and RPCS3's documented structures): workload priority 1 is the highest (kernel uses 16 - priority); a task that polls must be
 preempted by a higher priority workload (POLL returns bit 1, the task then yields, context saved in `ls_pattern` block order, one block after the other); `CellSpursTaskAttribute2.eaContext` is a 64 bit field;
 `_cellSpursLFQueueInitialize` receives the SPURS instance with bit 0 set; `_cellSpursQueueInitialize` is `(spurs, taskset, queue, buffer, size, depth, direction)`.
-Stop point of the run: TLGRAPHIC (called from TLFONT font loading) passes an empty name to `fixed_string<>::assign`, which throws and aborts (`abort()` backtrace on the tty, then exit code 1).
-That is after SPURS use; the empty string is not a SPURS result (cause not found).
+The run no longer stops: it stays up for 150 s (see job queues below) with all SPURS use served; `CellSpursQueue` pushes were not reached in that time.
 `PS3RT_SPU_TRACE=1` prints every MFC command, putllc result, task syscall, dispatch and LFQueue push (very verbose).
 
 SPU interpreter throughput (synthetic integer/load/store loop, Release, one host thread): about 310 million SPU instructions per second. Not measured on the Sofdec image (the movie path is not reached).

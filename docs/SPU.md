@@ -112,8 +112,7 @@ Debugging: `PS3RT_SPU_TASKWATCH=taskset-hex:lo-hex-hi-hex` (same as LSWATCH for 
 ## 6. Open issues, in order of importance
 
 1. **cellSpursJq beyond the CRI jobs**: only jobs with a plain descriptor were seen; job lists, sync/flush pushes, job semaphores and `eaHigherPriorityJob` style dependencies are not implemented (those functions are not imported by the game).
-2. **`CellSpursQueue`** (SubTaskSkin / SubTaskAnimation work queues): init and attach succeed, `cellSpursQueuePushBody` aborts with a message. The layout is not the LFQueue one (the pop code of the TLGRAPHIC
-   image reads the direction at +0x1C and uses a different counter layout); it must be derived from `tlg` image function at LS 0x8838 before the first push.
+2. **`CellSpursQueue`** (SubTaskSkin / SubTaskAnimation work queues): the PPU push is implemented against the layout the SPU pop code reads (found by running the game's pop functions on hand built queues; field list in `libs_spurs.cpp`, `+0` pop counter, `+4` push counter, `+8` size, `+0xC` depth, `+0x10` buffer, `+0x18` event port, `+0x1C` direction, `+0x20` waiting popper list, `+0x60` taskset). Not done: PPU pop, TryPush as separate entry, waking SPU tasks waiting for space (only the PPU-side blocking push polls), and the SPU side push (the images contain none). A blocked SPU popper is woken from the first id of its list; the lists are verified only by the SPU code that registers there.
 3. **Performance**: about 310 MIPS per SPU thread; the Sofdec decoder is untested. A block translator or SIMD paths are the next step if movies stutter.
 4. The font-loading abort of the previous run no longer occurs (fixed in the front end); the run now stays up for 150 s with about 60 frames per second of flips.
 5. `sys_spu_initialize` is PsRuntime's. SPURS kernel threads poll with a 1 ms wait besides `wake()`.

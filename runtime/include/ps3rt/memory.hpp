@@ -2,6 +2,7 @@
 #pragma once
 #include <cstddef>
 #include <map>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -52,6 +53,7 @@ class Memory {
 
   // Makes [addr, addr+size) readable/writable (zero filled when first committed). Page granular; already mapped pages are kept.
   bool map(ea_t addr, u32 size);
+  std::function<void(ea_t, u32)> on_map;  // called after every successful map() (debug watch points arm ranges as they appear)
   // Releases the pages (their content is lost).
   void unmap(ea_t addr, u32 size);
   // True when every byte of [addr, addr+size) is mapped.

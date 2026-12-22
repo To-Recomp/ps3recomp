@@ -60,6 +60,7 @@ u64 cellGameBootCheck(Args& a) {
   a.mem.w32(a.ptr(0), 1);  // CELL_GAME_GAMETYPE_DISC
   a.mem.w32(a.ptr(1), 0);
   if (a.ptr(2)) put_size(a.mem, a.ptr(2), hdd_free_kb(), kSizeNotCalc, 4);
+  if (a.ptr(3)) put_str(a.mem, a.ptr(3), "", 32);  // dirName: empty for a disc boot
   return R(CELL_OK);
 }
 

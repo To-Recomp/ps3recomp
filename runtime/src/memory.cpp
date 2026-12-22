@@ -124,7 +124,7 @@ bool Memory::map(ea_t addr, u32 size) {
   const u64 start = addr & ~static_cast<u64>(kPage - 1);
   const u64 end = (static_cast<u64>(addr) + size + kPage - 1) & ~static_cast<u64>(kPage - 1);
   if (end > kSize) return false;
-  std::lock_guard<std::mutex> lk(m_);
+  std::unique_lock<std::mutex> lk(m_);
   // Commit only the parts not yet mapped.
   u64 cur = start;
   std::vector<std::pair<u64, u64>> todo;
@@ -152,6 +152,8 @@ bool Memory::map(ea_t addr, u32 size) {
   }
   while (lo != mapped_.end() && lo->first <= ne) { ne = std::max<u64>(ne, lo->second); lo = mapped_.erase(lo); }
   mapped_[static_cast<ea_t>(ns)] = ne;
+  lk.unlock();
+  if (on_map) on_map(addr, size);
   return true;
 }
 

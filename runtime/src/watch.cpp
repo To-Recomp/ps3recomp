@@ -95,6 +95,22 @@ void arm_range(Memory& mem, const W& w) {
 }
 }  // namespace
 
+void arm_pending() {
+  std::unique_lock<std::mutex> lk(g_m, std::try_to_lock);
+  if (!lk.owns_lock()) return;  // the helper thread is arming
+  for (size_t i = 0; i < g_pending.size();) {
+    if (g_rt->mem.is_mapped(g_pending[i].ea, g_pending[i].len)) {
+      g_watches.push_back(g_pending[i]);
+      arm_range(g_rt->mem, g_pending[i]);
+      std::fprintf(stderr, "[ps3rt WATCH] armed 0x%08x:0x%x\n%s", g_pending[i].ea, g_pending[i].len,
+                   guest_backtrace(g_rt->mem, current_guest_context()).c_str());
+      g_pending.erase(g_pending.begin() + static_cast<long>(i));
+    } else {
+      ++i;
+    }
+  }
+}
+
 bool watch_add(Runtime& rt, ea_t ea, u32 len) {
   if (!len || static_cast<u64>(ea) + len > Memory::kSize) return false;
   std::lock_guard<std::mutex> lk(g_m);
@@ -104,6 +120,7 @@ bool watch_add(Runtime& rt, ea_t ea, u32 len) {
     arm_range(rt.mem, {ea, len});
   } else {
     g_pending.push_back({ea, len});
+    rt.mem.on_map = [](ea_t, u32) { arm_pending(); };
   }
   if (!g_thread_up.exchange(true)) std::thread(rearm_thread).detach();
   return true;

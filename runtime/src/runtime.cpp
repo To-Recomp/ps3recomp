@@ -262,6 +262,7 @@ s32 Runtime::start_module(LoadedModule& m, PPCContext& ctx, u64 args, ea_t argp)
   m.started = true;
   if (!m.image.start_opd) return 0;
   // lv2 hands the start entry to the module's prologue, which runs the static constructors and then module_start(args, argp).
+  log(LogLevel::Info, "start module %s: %s", m.desc->name, m.image.prologue_opd ? "prologue + start" : "start only (no module_prologue export)");
   if (m.image.prologue_opd) return static_cast<s32>(call_guest(ctx, m.image.prologue_opd, m.image.start_opd, args, argp));
   return static_cast<s32>(call_guest(ctx, m.image.start_opd, args, argp));
 }

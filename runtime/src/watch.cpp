@@ -30,6 +30,24 @@ std::string guest_backtrace(Memory& mem, const PPCContext* c) {
     out += format("  #%d  0x%08x  (frame at 0x%08x)\n", i, mem.r32(back + 16 + 4), back);
     sp = back;
   }
+  // PS3RT_DUMP_MEM=ADDR:LEN[,ADDR:LEN...] (hex) hex-dumps guest memory with the report.
+  if (const char* d = std::getenv("PS3RT_DUMP_MEM")) {
+    std::string spec = d;
+    for (size_t pos = 0; pos < spec.size();) {
+      size_t end = spec.find(',', pos);
+      if (end == std::string::npos) end = spec.size();
+      const std::string item = spec.substr(pos, end - pos);
+      pos = end + 1;
+      const size_t colon = item.find(':');
+      const u32 a = static_cast<u32>(std::strtoul(item.c_str(), nullptr, 16));
+      const u32 len = colon == std::string::npos ? 64 : static_cast<u32>(std::strtoul(item.c_str() + colon + 1, nullptr, 16));
+      out += format("memory 0x%08x+0x%x:\n", a, len);
+      for (u32 o = 0; o < len; o += 16) {
+        if (!mem.is_mapped(a + o, 16)) { out += format("  %08x: <unmapped>\n", a + o); break; }
+        out += format("  %08x: %08x %08x %08x %08x\n", a + o, mem.r32(a + o), mem.r32(a + o + 4), mem.r32(a + o + 8), mem.r32(a + o + 12));
+      }
+    }
+  }
   const char* n = std::getenv("PS3RT_TRACE_DUMP");
   out += trace_ring_dump(n ? static_cast<u32>(std::strtoul(n, nullptr, 0)) : 300);
   return out;
@@ -156,7 +174,8 @@ int watch_fault(u64 host_addr, bool is_write, bool write_known) {
   }
   if (!in_page) return 0;
   if (hit && g_logged.fetch_add(1) < 64) {
-    const std::string bt = guest_backtrace(rt->mem, current_guest_context());
+    std::string bt = guest_backtrace(rt->mem, current_guest_context());
+    if (write_known && is_write) bt += trace_ring_dump(25);
     std::fprintf(stderr, "[ps3rt WATCH] %s at guest 0x%08x\n%s", write_known ? (is_write ? "write" : "read") : "access", ea, bt.c_str());
   }
   protect(page, false);

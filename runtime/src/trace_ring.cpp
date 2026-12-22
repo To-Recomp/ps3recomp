@@ -18,9 +18,17 @@ struct Entry {
   u64 r3, r4, r5, r6;
   u64 ctr;
 };
-constexpr u32 kRing = 1u << 14;
+// Entries kept per thread: 2^14 by default, PS3RT_TRACE_RING_LOG2=<n> (up to 26) for long windows.
+u32 ring_size() {
+  static const u32 n = [] {
+    const char* s = std::getenv("PS3RT_TRACE_RING_LOG2");
+    u32 b = s ? u32(std::atoi(s)) : 14u;
+    return 1u << (b < 4 ? 4 : b > 26 ? 26 : b);
+  }();
+  return n;
+}
 struct Ring {
-  Entry e[kRing];
+  std::unique_ptr<Entry[]> e{new Entry[ring_size()]};
   u32 head = 0;
 };
 thread_local Ring* t_ring = nullptr;
@@ -43,6 +51,7 @@ std::string trace_ring_dump(u32 max_entries) {
   Ring* r = t_ring;
   if (!r) return std::string();
   std::string out = format("last guest calls/branches of this thread (oldest first; E=function entry, B=conditional branch with CR0..CR7 nibbles lt|gt|eq|so):\n");
+  const u32 kRing = ring_size();
   const u32 n = r->head < kRing ? r->head : kRing;
   const u32 take = n < max_entries ? n : max_entries;
   for (u32 i = n - take; i < n; ++i) {
@@ -61,13 +70,13 @@ std::string trace_ring_dump(u32 max_entries) {
 extern "C++" void ps3rt_trace_enter(PPCContext& ctx, uint32_t addr) {
   using namespace ps3rt;
   Ring* r = ring();
-  Entry& e = r->e[r->head++ & (kRing - 1)];
+  Entry& e = r->e[r->head++ & (ring_size() - 1)];
   e = {1, addr, static_cast<u32>(ctx.lr), 0, ctx.r[3].u64, ctx.r[4].u64, ctx.r[5].u64, ctx.r[6].u64, 0};
 }
 
 extern "C++" void ps3rt_trace_branch(PPCContext& ctx, uint32_t addr) {
   using namespace ps3rt;
   Ring* r = ring();
-  Entry& e = r->e[r->head++ & (kRing - 1)];
+  Entry& e = r->e[r->head++ & (ring_size() - 1)];
   e = {2, addr, static_cast<u32>(ctx.lr), pack_cr(ctx), ctx.r[3].u64, ctx.r[4].u64, 0, 0, ctx.ctr.u64};
 }

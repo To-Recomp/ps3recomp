@@ -23,6 +23,7 @@ struct Config {
   bool headless = true;
   bool log_hle = false;
   bool trace_syscalls = false;
+  bool crash_report = false;  // print Runtime::report() when a fault kills the process (best effort)
   std::string nids_file;      // optional name list for log output
   u32 video_width = 1280;
   u32 video_height = 720;
@@ -124,6 +125,9 @@ class Runtime {
   u32 next_module_id_ = 0x25;
   std::mutex mod_m_;
 };
+
+// Reports guest memory faults (SIGSEGV / access violation inside the 4 GiB reservation) with the guest address and registers.
+void install_fault_handler();
 
 inline Runtime& rt() { return Runtime::get(); }
 

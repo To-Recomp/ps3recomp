@@ -126,7 +126,7 @@ int ps3rt_run_main(int argc, char** argv) {
     else if (a == "--trace-syscalls") cfg.trace_syscalls = true;
     else if (a == "--nids") cfg.nids_file = need("--nids");
     else if (a == "--lang") cfg.language = std::atoi(need("--lang"));
-    else if (a == "--stats") stats = true;
+    else if (a == "--stats") stats = cfg.crash_report = true;
     else if (a == "--exit-after") exit_after = std::atof(need("--exit-after"));
     else if (a == "-h" || a == "--help") { usage(); return 0; }
     else if (!a.empty() && a[0] == '-') { std::fprintf(stderr, "unknown option %s\n", a.c_str()); usage(); return 2; }

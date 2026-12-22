@@ -25,6 +25,9 @@ struct ThreadExit {
   u64 code;
 };
 
+// Context of the guest thread running on the calling host thread (null elsewhere).
+PPCContext* current_guest_context();
+
 template <class T>
 class ObjectTable {
  public:

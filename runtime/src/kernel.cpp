@@ -11,6 +11,8 @@ namespace {
 thread_local PpuThread* t_current = nullptr;
 }
 
+PPCContext* current_guest_context() { return t_current ? t_current->ctx.get() : nullptr; }
+
 Kernel::Kernel(Memory& m)
     : mem(m),
       user_mem(map::kUserMem, map::kUserMemSize),

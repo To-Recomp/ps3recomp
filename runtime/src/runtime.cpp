@@ -4,6 +4,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#else
+#include <signal.h>
+#include <unistd.h>
+#endif
 
 #include "internal.hpp"
 #include "libs.hpp"
@@ -23,6 +31,55 @@ std::string basename_of(const std::string& p) {
 }
 }  // namespace
 
+#if defined(_WIN32)
+namespace {
+LONG WINAPI fault_filter(EXCEPTION_POINTERS* ep) {
+  if (ep->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) return EXCEPTION_CONTINUE_SEARCH;
+  Runtime* r = Runtime::try_get();
+  const u64 addr = ep->ExceptionRecord->ExceptionInformation[1];
+  const u64 base = r ? reinterpret_cast<u64>(r->mem.base()) : 0;
+  PPCContext* c = current_guest_context();
+  if (r && addr - base < Memory::kSize)
+    std::fprintf(stderr, "[ps3rt FATAL] guest memory fault at guest address 0x%08llx (thread 0x%x, lr=0x%llx, r1=0x%llx r3=0x%llx r4=0x%llx)\n",
+                 static_cast<unsigned long long>(addr - base), c ? c->thread_id : 0, c ? static_cast<unsigned long long>(c->lr) : 0ull,
+                 c ? static_cast<unsigned long long>(c->r[1].u64) : 0ull, c ? static_cast<unsigned long long>(c->r[3].u64) : 0ull,
+                 c ? static_cast<unsigned long long>(c->r[4].u64) : 0ull);
+  return EXCEPTION_CONTINUE_SEARCH;
+}
+}  // namespace
+void install_fault_handler() { AddVectoredExceptionHandler(1, fault_filter); }
+#else
+namespace {
+void fault_signal(int sig, siginfo_t* si, void*) {
+  Runtime* r = Runtime::try_get();
+  const u64 addr = reinterpret_cast<u64>(si->si_addr);
+  const u64 base = r ? reinterpret_cast<u64>(r->mem.base()) : 0;
+  PPCContext* c = current_guest_context();
+  char buf[320];
+  int n;
+  if (r && addr - base < Memory::kSize)
+    n = std::snprintf(buf, sizeof buf, "[ps3rt FATAL] guest memory fault at guest address 0x%08llx (thread 0x%x, lr=0x%llx, r1=0x%llx r3=0x%llx r4=0x%llx)\n",
+                      static_cast<unsigned long long>(addr - base), c ? c->thread_id : 0, c ? static_cast<unsigned long long>(c->lr) : 0ull,
+                      c ? static_cast<unsigned long long>(c->r[1].u64) : 0ull, c ? static_cast<unsigned long long>(c->r[3].u64) : 0ull,
+                      c ? static_cast<unsigned long long>(c->r[4].u64) : 0ull);
+  else
+    n = std::snprintf(buf, sizeof buf, "[ps3rt FATAL] signal %d at host address %p (not guest memory)\n", sig, si->si_addr);
+  if (n > 0) { ssize_t w = ::write(2, buf, static_cast<size_t>(n)); (void)w; }
+  if (r && r->cfg.crash_report) std::fprintf(stderr, "\n--- run report ---\n%s", r->report().c_str());
+  signal(sig, SIG_DFL);  // let the default action produce the core dump / exit status
+}
+}  // namespace
+void install_fault_handler() {
+  struct sigaction sa;
+  std::memset(&sa, 0, sizeof sa);
+  sa.sa_sigaction = fault_signal;
+  sa.sa_flags = SA_SIGINFO | SA_NODEFER | SA_RESETHAND;
+  sigemptyset(&sa.sa_mask);
+  sigaction(SIGSEGV, &sa, nullptr);
+  sigaction(SIGBUS, &sa, nullptr);
+}
+#endif
+
 Memory& global_memory() { return Runtime::get().mem; }
 
 Runtime& Runtime::get() {
@@ -32,6 +89,7 @@ Runtime& Runtime::get() {
 Runtime* Runtime::try_get() { return g_runtime; }
 
 Runtime::Runtime(const Config& c) : cfg(c), kernel(mem), hle(mem, dispatch), gpu(new AbortingGpu) {
+  install_fault_handler();
   g_runtime = this;
   libs.reset(new Libs());
   for (int i = 1; i < 7; ++i) libs->pad.pad[i].connected = false;  // one pad in port 0

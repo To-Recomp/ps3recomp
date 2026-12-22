@@ -466,6 +466,38 @@ int main() {
     CHECK_EQ(m.r16(ef + 48 + 2 * 0), 0);
   }
 
+  // ---- CellSpursQueue (layout as the SPU side queue code reads it): PPU push, counters, full queue, direction ----
+  {
+    const ea_t raw = t.alloc(512), q = (raw + 127) & ~127u, buf = t.alloc(64), e = t.alloc(16);
+    const ea_t ts = (t.alloc(256) + 127) & ~127u;
+    CHECK_EQ(static_cast<u32>(t.hle(x, "_cellSpursQueueInitialize", 0, ts, q, buf, 16, 2, 2)), 0u);   // 16 byte entries, depth 2, PPU2SPU
+    CHECK_EQ(m.r32(q + 8), 16u);
+    CHECK_EQ(m.r32(q + 12), 2u);
+    CHECK_EQ(m.r64(q + 0x10), static_cast<u64>(buf));
+    CHECK_EQ(m.r32(q + 0x18), 0xFFFFFFFFu);   // no event queue attached
+    CHECK_EQ(m.r32(q + 0x1C), 2u);
+    CHECK_EQ(m.r64(q + 0x60), static_cast<u64>(ts));   // taskset to signal
+    for (u32 i = 0; i < 4; i++) m.w32(e + 4 * i, 0xA0 + i);
+    CHECK_EQ(static_cast<u32>(t.hle(x, "cellSpursQueuePushBody", q, e, 0)), 0u);
+    for (u32 i = 0; i < 4; i++) m.w32(e + 4 * i, 0xB0 + i);
+    CHECK_EQ(static_cast<u32>(t.hle(x, "cellSpursQueuePushBody", q, e, 1)), 0u);
+    CHECK_EQ(m.r32(q + 4), 2u);               // push counter
+    CHECK_EQ(m.r32(q), 0u);                   // nothing popped
+    CHECK_EQ(m.r32(buf), 0xA0u);              // entry 0 in slot 0
+    CHECK_EQ(m.r32(buf + 16 + 12), 0xB3u);    // entry 1 in slot 1
+    CHECK_EQ(static_cast<u32>(t.hle(x, "cellSpursQueuePushBody", q, e, 0)), 0x80410901u);   // full, not blocking: AGAIN
+    m.w32(q, ~0u);                            // an SPU pop of entry 0 is in progress: its slot is still occupied
+    CHECK_EQ(static_cast<u32>(t.hle(x, "cellSpursQueuePushBody", q, e, 0)), 0x80410901u);
+    m.w32(q, 1);                              // pop completed: one slot free, the third entry goes to slot 0 (counter 2 mod depth 2)
+    for (u32 i = 0; i < 4; i++) m.w32(e + 4 * i, 0xC0 + i);
+    CHECK_EQ(static_cast<u32>(t.hle(x, "cellSpursQueuePushBody", q, e, 0)), 0u);
+    CHECK_EQ(m.r32(buf), 0xC0u);
+    CHECK_EQ(m.r32(q + 4), 3u);
+    m.w32(q + 0x1C, 1);                       // SPU2PPU: the PPU may not push
+    CHECK_EQ(static_cast<u32>(t.hle(x, "cellSpursQueuePushBody", q, e, 0)), 0x80410909u);
+    CHECK_EQ(static_cast<u32>(t.hle(x, "_cellSpursQueueInitialize", 0, ts, q, buf, 10, 2, 2)), 0x80410902u);   // size not a multiple of 16
+  }
+
   // ---- cellRtc: 2000-01-01 00:00:00 is tick 63082281600000000 (730119 days since 0001-01-01) ----
   {
     const ea_t dt = t.alloc(16), tick = t.alloc(8), dt2 = t.alloc(16);

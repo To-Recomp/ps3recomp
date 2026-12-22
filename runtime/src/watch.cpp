@@ -62,6 +62,10 @@ std::mutex g_m;
 std::vector<W> g_watches;
 Runtime* g_rt = nullptr;
 std::atomic<int> g_logged{0};
+int watch_max() {
+  static const int n = std::getenv("PS3RT_WATCH_MAX") ? std::atoi(std::getenv("PS3RT_WATCH_MAX")) : 64;
+  return n;
+}
 std::atomic<bool> g_thread_up{false};
 struct Open {
   u64 page;  // host page address
@@ -173,7 +177,7 @@ int watch_fault(u64 host_addr, bool is_write, bool write_known) {
     if (ea >= w.ea && ea < w.ea + w.len) hit = true;
   }
   if (!in_page) return 0;
-  if (hit && g_logged.fetch_add(1) < 64) {
+  if (hit && g_logged.fetch_add(1) < watch_max()) {
     std::string bt = guest_backtrace(rt->mem, current_guest_context());
     if (write_known && is_write) bt += trace_ring_dump(25);
     std::fprintf(stderr, "[ps3rt WATCH] %s at guest 0x%08x\n%s", write_known ? (is_write ? "write" : "read") : "access", ea, bt.c_str());

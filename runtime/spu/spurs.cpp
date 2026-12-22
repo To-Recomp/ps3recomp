@@ -663,6 +663,10 @@ void SpursKernel::Env::dispatch(Spu& s) {
     a4.set_d(1, (static_cast<u64>(k->ops_.rd32(taskset + tsoff::args)) << 32) | k->ops_.rd32(taskset + tsoff::args + 4));
     s.r[4] = a4;
     s.pc = entry;
+    if (const char* w = std::getenv("PS3RT_SPU_TASKWATCH")) {  // debugging: "ts-hex:lo-hex-hi-hex": trace LS accesses of the tasks of that taskset
+      unsigned tsx = 0, lo = 0, hi = 0;
+      if (std::sscanf(w, "%x:%x-%x", &tsx, &lo, &hi) == 3 && tsx == taskset) s.set_ls_watch(lo, hi);
+    }
   } else {
     if (clear_ls) std::memset(s.ls() + kTaskTop, 0, kTaskBottom - kTaskTop);
     const u8* ti = s.ls() + kT_taskInfo;
@@ -701,6 +705,7 @@ s32 SpursKernel::Env::syscall(Spu& s, u32 num, u32 arg) {
   bool switched = false;
   switch (num & 0x0F) {
     case SYSCALL_EXIT: {
+      if (std::getenv("PS3RT_SPU_TASKWATCH")) s.dump_pc_ring();
       if (s.ls_r32(kT_x2FD4) == 4 || s.ls_r32(kT_x2FC0) != 0 || s.ls_r32(kT_x2FC0 + 4) != 0)
         k->fatal("SPURS task exit with an exit code container is not implemented");
       process_request(s, REQ_DESTROY_TASK, nullptr, nullptr);

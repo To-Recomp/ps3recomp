@@ -582,7 +582,16 @@ bool Spu::mfc_atomic(u32 opcode) {
           if (n != s && !cas_word(host + 4 * i, s, n)) ok = false;
         }
       }
-      if (std::getenv("PS3RT_SPU_TRACE")) std::fprintf(stderr, "[spu %x] putllc %s (reservation %s)\n", id, ok ? "ok" : "FAILED", have ? "held" : "lost");
+      if (std::getenv("PS3RT_SPU_TRACE")) {
+        std::fprintf(stderr, "[spu %x] putllc %s (reservation %s) ea 0x%x", id, ok ? "ok" : "FAILED", have ? "held" : "lost", (unsigned)ea);
+        for (int i = 0; i < 32; i++) {
+          u32 s, n;
+          std::memcpy(&s, snap + 4 * i, 4);
+          std::memcpy(&n, l + 4 * i, 4);
+          if (n != s) std::fprintf(stderr, " [+0x%x] %08x -> %08x", 4 * i, (unsigned)s, (unsigned)n);
+        }
+        std::fprintf(stderr, "\n");
+      }
       std::lock_guard<std::mutex> lk(m_);
       atomic_stat_ = ok ? MFC_PUTLLC_SUCCESS : MFC_PUTLLC_FAILURE;
       atomic_stat_valid_ = true;

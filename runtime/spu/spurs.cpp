@@ -705,7 +705,12 @@ s32 SpursKernel::Env::syscall(Spu& s, u32 num, u32 arg) {
   bool switched = false;
   switch (num & 0x0F) {
     case SYSCALL_EXIT: {
-      if (std::getenv("PS3RT_SPU_TASKWATCH")) s.dump_pc_ring();
+      if (std::getenv("PS3RT_SPU_TASKWATCH")) {
+        s.dump_pc_ring();
+        for (u32 a : {0x1e0u, 0x2fb0u, 0x2fc0u}) std::fprintf(stderr, "  ls %05x: %08x %08x %08x %08x\n", a, s.ls_r32(a), s.ls_r32(a + 4), s.ls_r32(a + 8), s.ls_r32(a + 12));
+        for (u32 a = s.ls_r32(0x2fb8) + 144; a < s.ls_r32(0x2fb8) + 176; a += 16) std::fprintf(stderr, "  ctx %05x: %08x %08x %08x %08x\n", a, s.ls_r32(a), s.ls_r32(a + 4), s.ls_r32(a + 8), s.ls_r32(a + 12));
+        for (u32 a = 0x2ec80; a < 0x2ed00; a += 16) std::fprintf(stderr, "  ls %05x: %08x %08x %08x %08x\n", a, s.ls_r32(a), s.ls_r32(a + 4), s.ls_r32(a + 8), s.ls_r32(a + 12));
+      }
       if (s.ls_r32(kT_x2FD4) == 4 || s.ls_r32(kT_x2FC0) != 0 || s.ls_r32(kT_x2FC0 + 4) != 0)
         k->fatal("SPURS task exit with an exit code container is not implemented");
       process_request(s, REQ_DESTROY_TASK, nullptr, nullptr);

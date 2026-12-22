@@ -144,6 +144,12 @@ void test_wait_signal_context() {
   p.li(11, 1);
   p.e(s::stqa(11, 0x4010));       // marker: "reached the wait"
   p.dma(0x4010, 80, 16, MFC_PUT);
+  // the task library refuses to block unless TaskInfo.context_save_storage (u64 at LS 0x2798, low word = storage | allocated blocks) is set
+  p.e(s::lqa(13, 0x2790));
+  p.e(s::rotqbyi(13, 13, 12));
+  p.e(s::stqa(13, 0x4030));
+  p.e(s::ai(82, 80, 0x30));
+  p.dma(0x4030, 82, 16, MFC_PUT);
   p.syscall(2);                   // wait for a signal
   p.e(s::ori(12, 3, 0));          // r3 = syscall result, r12 keeps it
   p.e(s::lqa(10, 0x4000));        // restored from the context save area
@@ -164,6 +170,7 @@ void test_wait_signal_context() {
   CHECK(env.wait_for([&] { return env.get32(0x60000) == 1; }));
   CHECK(env.wait_for([&] { return env.bit(tsoff::waiting, id); }));
   CHECK(!env.bit(tsoff::running, id));
+  CHECK_EQ(env.get32(0x60030), kCtxBase | 2u);   // TaskInfo.context_save_storage | allocated blocks as the task sees it
   // the context storage holds the LS block with the data and the saved registers
   CHECK_EQ(env.get32(kCtxBase + 0x400), 0x1234ABCDu);   // blocks are stored in pattern order: block 8 first, the stack block 127 second
   bool wake = false;

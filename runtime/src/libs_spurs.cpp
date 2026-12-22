@@ -339,7 +339,8 @@ u64 cellSpursCreateTask2(Args& a) {
   return rc;
 }
 u64 _cellSpursTaskAttributeInitialize(Args& a) {
-  // (attr, revision, sdkVersion, elf, lsPattern*, argument*)   [argument roles inferred from the game's call site]
+  // (attr, revision, sdkVersion, elf, context*, argument*, ...)   [roles read off the game's call site: context* points at
+  // { eaContext, sizeContext, lsPattern*, ... }, argument* at the 16 byte task argument]
   const ea_t p = a.ptr(0);
   if (!p) return E(CELL_SPURS_TASK_ERROR_NULL_POINTER);
   if (p & 7) return E(CELL_SPURS_TASK_ERROR_ALIGN);
@@ -347,7 +348,11 @@ u64 _cellSpursTaskAttributeInitialize(Args& a) {
   a.mem.w32(p, a.u32_(1));
   a.mem.w32(p + 4, a.u32_(2));
   a.mem.w32(p + 8, a.u32_(3));
-  if (a.ptr(4)) a.mem.write(p + 0x10, P(a.ptr(4)), 16);
+  if (const ea_t c = a.ptr(4)) {
+    a.mem.w32(p + 0x30, a.mem.r32(c));
+    a.mem.w32(p + 0x34, a.mem.r32(c + 4));
+    if (const ea_t lp = a.mem.r32(c + 8)) a.mem.write(p + 0x10, P(lp), 16);
+  }
   if (a.ptr(5)) a.mem.write(p + 0x20, P(a.ptr(5)), 16);
   return 0;
 }
@@ -357,9 +362,11 @@ u64 cellSpursCreateTaskWithAttribute(Args& a) {
   if (a.ptr(0) & 127) return E(CELL_SPURS_TASK_ERROR_ALIGN);
   auto o = spurs_of_taskset(a.ptr(0));
   if (!o) return E(CELL_SPURS_TASK_ERROR_STAT);
-  u32 arg[4], id = 0;
+  u32 pat[4], arg[4], id = 0;
+  read_words(a.mem, a.ptr(2) + 0x10, pat);
   read_words(a.mem, a.ptr(2) + 0x20, arg);
-  const u64 rc = start_task(o, a.ptr(0), &id, a.mem.r32(a.ptr(2) + 8), 0, 0, nullptr, arg);
+  const u32 ctx = a.mem.r32(a.ptr(2) + 0x30), size = a.mem.r32(a.ptr(2) + 0x34);
+  const u64 rc = start_task(o, a.ptr(0), &id, a.mem.r32(a.ptr(2) + 8), ctx, size, ctx ? pat : nullptr, arg);
   if (rc == 0) a.mem.w32(a.ptr(1), id);
   return rc;
 }

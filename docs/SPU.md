@@ -106,7 +106,8 @@ context (spurs EA at LS 0x1C0, spu number 0x1C8, trace buffer 0x210) must exist;
 `cellSyncQueue` is used for completion records: the PPU HLE uses the real CellSyncQueue layout (24 bit positions, in-progress bytes, u64 buffer) under the SPU reservation mutex.
 Verification: all CRI jobs of the first 150 s of the real game run to completion (about 160 jobs per second, 33 thousand SPU instructions each, 214 MIPS measured per SPU thread, about 5 percent of one host core);
 the mixed audio output (`cellAudio` ring) is real signal, RMS 0.05..0.08, peak 0.2..0.3, no NaN. An unloadable binary, a descriptor outside memory or a job that stops abnormally ends the run with a message.
-Debugging: `PS3RT_SPU_LSWATCH=lo-hex-hi-hex` (LS access trace and the last 48 pcs of a failing job), `PS3RT_SPU_STATS=1` (job throughput), `PS3RT_SPU_TRACE=1`.
+Tasks: `_cellSpursTaskAttributeInitialize(attr, rev, sdk, elf, ctx*, argument*, ...)` takes a pointer to `{eaContext, sizeContext, lsPattern*, ...}` (read off the MOVIESOUND call site); the task library of the game refuses to block (`cellSpursEventFlagWait` with block) unless `TaskInfo.context_save_storage` (LS 0x2798) is set, which made its decoder tasks exit at once and stalled the movie start.
+Debugging: `PS3RT_SPU_TASKWATCH=taskset-hex:lo-hex-hi-hex` (same as LSWATCH for the tasks of one taskset, plus a pc ring and LS dump at task exit), `PS3RT_SPU_LSWATCH=lo-hex-hi-hex` (LS access trace and the last 48 pcs of a failing job), `PS3RT_SPU_STATS=1` (job throughput), `PS3RT_SPU_TRACE=1`.
 
 ## 6. Open issues, in order of importance
 

@@ -414,7 +414,7 @@ bool dma_size_ok(u32 size, u32 lsa, u64 ea) {
 
 void Spu::dump_pc_ring() const {
   std::fprintf(stderr, "[spu %x] last pcs:", id);
-  for (u32 i = 0; i < 48; i++) std::fprintf(stderr, " %05x", ring_[(ring_i_ - 48 + i) & 255]);
+  for (u32 i = 0; i < 256; i++) std::fprintf(stderr, " %05x", ring_[(ring_i_ - 256 + i) & 255]);
   std::fprintf(stderr, "\n");
 }
 

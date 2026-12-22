@@ -28,6 +28,8 @@ void set_log_min_level(LogLevel level);
 #endif
     ;
 void set_fatal_handler(std::function<void(const std::string&)> handler);
+// Text appended to every fatal() report (the run-time provides the guest call stack of the failing thread).
+void set_fatal_context(std::function<std::string()> provider);
 
 std::string vformat(const char* fmt, va_list ap);
 std::string format(const char* fmt, ...)

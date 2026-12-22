@@ -37,6 +37,8 @@ void usage() {
                "  --screenshot S FILE after S seconds write the last presented frame to FILE (PNG)\n"
                "  --bringup-skip-spurs  cellSpursInitialize/Finalize succeed without SPU (bring-up only; later SPURS calls still abort)\n"
                "  --log-hle           log every library function call\n"
+               "  --trace-fs          log every file system operation (path, arguments, result)\n"
+               "  --watch ADDR[:LEN]  report every guest read/write of the range with the guest call stack (repeatable; page protection)\n"
                "  --trace-syscalls    log every lv2 syscall and its result\n"
                "  --nids <file>       name list for log output (default: config/nids.txt of the source tree when present)\n"
                "  --lang <n>          CELL_SYSUTIL_LANG_* value reported to the game (default 1, English US)\n"
@@ -144,6 +146,14 @@ int ps3rt_run_main(int argc, char** argv) {
     }
     else if (a == "--bringup-skip-spurs") cfg.skip_spurs_init = true;
     else if (a == "--log-hle") cfg.log_hle = true;
+    else if (a == "--trace-fs") cfg.trace_fs = true;
+    else if (a == "--watch") {
+      const std::string v = need("--watch");
+      const size_t c = v.find(':');
+      const unsigned long ea = std::strtoul(v.c_str(), nullptr, 0);
+      const unsigned long len = c == std::string::npos ? 4 : std::strtoul(v.c_str() + c + 1, nullptr, 0);
+      cfg.watches.emplace_back(static_cast<ea_t>(ea), static_cast<u32>(len));
+    }
     else if (a == "--trace-syscalls") cfg.trace_syscalls = true;
     else if (a == "--nids") cfg.nids_file = need("--nids");
     else if (a == "--lang") cfg.language = std::atoi(need("--lang"));

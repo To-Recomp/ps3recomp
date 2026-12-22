@@ -21,6 +21,7 @@ namespace {
 std::mutex g_log_mutex;
 std::function<void(LogLevel, const std::string&)> g_sink;
 std::function<void(const std::string&)> g_fatal;
+std::function<std::string()> g_fatal_ctx;
 LogLevel g_min = LogLevel::Info;
 }  // namespace
 
@@ -70,6 +71,11 @@ void set_fatal_handler(std::function<void(const std::string&)> handler) {
   g_fatal = std::move(handler);
 }
 
+void set_fatal_context(std::function<std::string()> p) {
+  std::lock_guard<std::mutex> lk(g_log_mutex);
+  g_fatal_ctx = std::move(p);
+}
+
 void fatal(const char* fmt, ...) {
   va_list ap;
   va_start(ap, fmt);
@@ -81,6 +87,15 @@ void fatal(const char* fmt, ...) {
     h = g_fatal;
     if (!g_sink) std::fprintf(stderr, "[ps3rt FATAL] %s\n", s.c_str());
     else g_sink(LogLevel::Error, "FATAL: " + s);
+  }
+  std::function<std::string()> ctxp;
+  {
+    std::lock_guard<std::mutex> lk(g_log_mutex);
+    ctxp = g_fatal_ctx;
+  }
+  if (ctxp) {
+    const std::string c = ctxp();
+    if (!c.empty()) std::fprintf(stderr, "%s", c.c_str());
   }
   if (h) h(s);
   std::fflush(stderr);

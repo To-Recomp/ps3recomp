@@ -54,6 +54,8 @@ class Vfs {
   // looks for the encrypted X.SPRX). Return false for no alias.
   using Fallback = std::function<bool(const std::string& guest, std::filesystem::path& host)>;
   void set_fallback(Fallback f);
+  // When set, every operation below is reported (path/arguments and result) for --trace-fs.
+  std::function<void(const std::string&)> trace;
 
   u32 open(const std::string& path, u32 flags, u32* fd);
   u32 close(u32 fd);
@@ -92,6 +94,22 @@ class Vfs {
     std::vector<FsDirent> entries;
     size_t next = 0;
   };
+  u32 open_(const std::string& path, u32 flags, u32* fd);
+  u32 close_(u32 fd);
+  u32 read_(u32 fd, void* buf, u64 n, u64* nread);
+  u32 write_(u32 fd, const void* buf, u64 n, u64* nwritten);
+  u32 lseek_(u32 fd, s64 offset, u32 whence, u64* pos);
+  u32 fstat_(u32 fd, FsStat* st);
+  u32 stat_(const std::string& path, FsStat* st);
+  u32 ftruncate_(u32 fd, u64 size);
+  u32 truncate_(const std::string& path, u64 size);
+  u32 mkdir_(const std::string& path);
+  u32 rmdir_(const std::string& path);
+  u32 unlink_(const std::string& path);
+  u32 rename_(const std::string& from, const std::string& to);
+  u32 opendir_(const std::string& path, u32* fd);
+  u32 readdir_(u32 fd, FsDirent* ent, bool* have);
+  u32 closedir_(u32 fd);
   static std::string normalize(const std::string& guest);
   const Mount* find_mount(const std::string& norm) const;
 

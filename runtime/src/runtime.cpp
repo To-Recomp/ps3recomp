@@ -10,12 +10,14 @@
 #include <windows.h>
 #else
 #include <signal.h>
+#include <ucontext.h>
 #include <unistd.h>
 #endif
 
 #include "internal.hpp"
 #include "libs.hpp"
 #include "spu_rt.hpp"
+#include "watch.hpp"
 
 namespace ps3rt {
 
@@ -38,6 +40,7 @@ LONG WINAPI fault_filter(EXCEPTION_POINTERS* ep) {
   if (ep->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) return EXCEPTION_CONTINUE_SEARCH;
   Runtime* r = Runtime::try_get();
   const u64 addr = ep->ExceptionRecord->ExceptionInformation[1];
+  if (watch_fault(addr, ep->ExceptionRecord->ExceptionInformation[0] == 1, true)) return EXCEPTION_CONTINUE_EXECUTION;
   const u64 base = r ? reinterpret_cast<u64>(r->mem.base()) : 0;
   PPCContext* c = current_guest_context();
   if (r && addr - base < Memory::kSize)
@@ -45,15 +48,22 @@ LONG WINAPI fault_filter(EXCEPTION_POINTERS* ep) {
                  static_cast<unsigned long long>(addr - base), c ? c->thread_id : 0, c ? static_cast<unsigned long long>(c->lr) : 0ull,
                  c ? static_cast<unsigned long long>(c->r[1].u64) : 0ull, c ? static_cast<unsigned long long>(c->r[3].u64) : 0ull,
                  c ? static_cast<unsigned long long>(c->r[4].u64) : 0ull);
+  if (r && addr - base < Memory::kSize) std::fprintf(stderr, "%s", guest_backtrace(r->mem, c).c_str());
   return EXCEPTION_CONTINUE_SEARCH;
 }
 }  // namespace
 void install_fault_handler() { AddVectoredExceptionHandler(1, fault_filter); }
 #else
 namespace {
-void fault_signal(int sig, siginfo_t* si, void*) {
+void fault_signal(int sig, siginfo_t* si, void* uc) {
   Runtime* r = Runtime::try_get();
   const u64 addr = reinterpret_cast<u64>(si->si_addr);
+#if defined(__linux__) && defined(__x86_64__)
+  if (sig == SIGSEGV && watch_fault(addr, (static_cast<ucontext_t*>(uc)->uc_mcontext.gregs[REG_ERR] & 2) != 0, true)) return;
+#else
+  (void)uc;
+  if (sig == SIGSEGV && watch_fault(addr, false, false)) return;
+#endif
   const u64 base = r ? reinterpret_cast<u64>(r->mem.base()) : 0;
   PPCContext* c = current_guest_context();
   char buf[320];
@@ -66,6 +76,7 @@ void fault_signal(int sig, siginfo_t* si, void*) {
   else
     n = std::snprintf(buf, sizeof buf, "[ps3rt FATAL] signal %d at host address %p (not guest memory)\n", sig, si->si_addr);
   if (n > 0) { ssize_t w = ::write(2, buf, static_cast<size_t>(n)); (void)w; }
+  if (r && addr - base < Memory::kSize) std::fprintf(stderr, "%s", guest_backtrace(r->mem, c).c_str());
   if (r && r->cfg.crash_report) std::fprintf(stderr, "\n--- run report ---\n%s", r->report().c_str());
   signal(sig, SIG_DFL);  // let the default action produce the core dump / exit status
 }
@@ -74,7 +85,7 @@ void install_fault_handler() {
   struct sigaction sa;
   std::memset(&sa, 0, sizeof sa);
   sa.sa_sigaction = fault_signal;
-  sa.sa_flags = SA_SIGINFO | SA_NODEFER | SA_RESETHAND;
+  sa.sa_flags = SA_SIGINFO | SA_NODEFER;
   sigemptyset(&sa.sa_mask);
   sigaction(SIGSEGV, &sa, nullptr);
   sigaction(SIGBUS, &sa, nullptr);
@@ -92,6 +103,7 @@ Runtime* Runtime::try_get() { return g_runtime; }
 Runtime::Runtime(const Config& c) : cfg(c), kernel(mem), hle(mem, dispatch), gpu(new AbortingGpu) {
   install_fault_handler();
   g_runtime = this;
+  set_fatal_context([this] { return guest_backtrace(mem, current_guest_context()); });
   libs.reset(new Libs());
   for (int i = 1; i < 7; ++i) libs->pad.pad[i].connected = false;  // one pad in port 0
 }
@@ -148,6 +160,12 @@ bool Runtime::init(std::string& err) {
   register_syscalls_spu(*this);
   if (!cfg.nids_file.empty()) hle.load_names(cfg.nids_file);
   libs->game_init(*this);
+  if (cfg.trace_fs) vfs.trace = [](const std::string& m) { log(LogLevel::Info, "[fs] %s", m.c_str()); };
+  for (const auto& w : cfg.watches)
+    if (!watch_add(*this, w.first, w.second)) {
+      err = format("--watch 0x%08x:0x%x is not mapped guest memory", w.first, w.second);
+      return false;
+    }
   return true;
 }
 
@@ -374,6 +392,10 @@ std::string Runtime::report(size_t top) {
 }
 
 void Runtime::exit_process(int status) {
+  if (status != 0) {
+    log(LogLevel::Error, "process exit with status %d", status);
+    std::fprintf(stderr, "%s", guest_backtrace(mem, current_guest_context()).c_str());
+  }
   kernel.request_shutdown();
   shutdown_spu();
   if (exit_handler_) {

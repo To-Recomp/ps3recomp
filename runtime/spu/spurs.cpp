@@ -1001,4 +1001,63 @@ void SpursKernel::run_jobs(Spu& spu, Env& env, u32 spu_num, u32 wid) {
   }
 }
 
+namespace spurs_queue {
+namespace {
+u32 rd(const u8* p) { u32 v; std::memcpy(&v, p, 4); return be32(v); }
+void wr(u8* p, u32 v) { v = be32(v); std::memcpy(p, &v, 4); }
+u32 counter(u32 w) { return static_cast<s32>(w) < 0 ? ~w : w; }   // stored inverted while an operation on it is in progress
+// Both counters run through [0, 2 * depth) and wrap to 0 (the SPU side does the same: n + 1 == 2 * depth stores 0); the entry slot is counter mod depth
+// and the queue holds (push - pop) mod 2 * depth entries.
+u32 held(u32 push_n, u32 pop_n, u32 depth) { return (push_n + 2 * depth - pop_n) % (2 * depth); }
+u32 first_waiter(const u8* list) { return list[0] ? list[1] : 0xFFFFFFFFu; }
+}  // namespace
+
+s32 push(u8* line, u8* buffer, const u8* entry, u32* waiter) {
+  *waiter = 0xFFFFFFFFu;
+  const u32 dir = rd(line + 0x1C);
+  if (dir != 2 && dir != 3) return CELL_SPURS_TASK_ERROR_PERM;   // PPU2SPU / ANY2ANY
+  std::lock_guard<std::mutex> g(reservation_mutex());
+  const u32 w0 = rd(line), w1 = rd(line + 4), size = rd(line + 8), depth = rd(line + 12);
+  if (static_cast<s32>(w1) < 0) return CELL_SPURS_TASK_ERROR_BUSY;
+  const u32 before = held(w1, counter(w0), depth);
+  if (before >= depth) return CELL_SPURS_TASK_ERROR_AGAIN;   // an entry being popped still occupies its slot
+  std::memcpy(buffer + static_cast<u64>(w1 % depth) * size, entry, size);
+  std::atomic_thread_fence(std::memory_order_release);
+  wr(line + 4, (w1 + 1) % (2 * depth));
+  // A popper only waits while the queue is empty, and a woken popper pops without looking: wake exactly one when the queue goes from empty to non-empty.
+  // With entries already present a wake is in flight, and the SPU side pop end passes it on to the next waiter while entries remain.
+  *waiter = before == 0 ? first_waiter(line + 0x20) : 0xFFFFFFFFu;
+  return 0;
+}
+
+s32 pop(u8* line, u8* buffer, u8* out, u32* waiter) {
+  *waiter = 0xFFFFFFFFu;
+  const u32 dir = rd(line + 0x1C);
+  if (dir != 1 && dir != 3) return CELL_SPURS_TASK_ERROR_PERM;   // SPU2PPU / ANY2ANY
+  std::lock_guard<std::mutex> g(reservation_mutex());
+  const u32 w0 = rd(line), w1 = rd(line + 4), size = rd(line + 8), depth = rd(line + 12);
+  if (static_cast<s32>(w0) < 0) return CELL_SPURS_TASK_ERROR_BUSY;
+  const u32 before = held(counter(w1), w0, depth);
+  if (before == 0) return CELL_SPURS_TASK_ERROR_AGAIN;   // an entry being pushed is not available yet
+  std::atomic_thread_fence(std::memory_order_acquire);
+  std::memcpy(out, buffer + static_cast<u64>(w0 % depth) * size, size);
+  wr(line, (w0 + 1) % (2 * depth));
+  *waiter = before >= depth ? first_waiter(line + 0x30) : 0xFFFFFFFFu;   // a waiting pusher only exists while the queue is full
+  return 0;
+}
+
+u32 size(const u8* line) {
+  std::lock_guard<std::mutex> g(reservation_mutex());
+  return held(counter(rd(line + 4)), counter(rd(line)), rd(line + 12));
+}
+
+s32 clear(u8* line) {
+  std::lock_guard<std::mutex> g(reservation_mutex());
+  const u32 w0 = rd(line), w1 = rd(line + 4);
+  if (static_cast<s32>(w0) < 0 || static_cast<s32>(w1) < 0) return CELL_SPURS_TASK_ERROR_BUSY;
+  wr(line, w1);
+  return 0;
+}
+}  // namespace spurs_queue
+
 }  // namespace ps3rt::spu

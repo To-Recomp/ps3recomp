@@ -184,6 +184,16 @@ class SpursKernel {
   Spu* live_[kSpursMaxSpu] = {};  // the Spu of each kernel thread while it exists (guarded by m_), for stopping running tasks
 };
 
+// CellSpursQueue (128 byte line, big endian; layout in runtime/src/libs_spurs.cpp): the PPU side operations, non blocking, atomic with respect to the SPU
+// side getllar/putllc protocol (they run under the reservation mutex). `buffer` is the host address of the entry ring (the line's u64 at +0x10).
+// *waiter receives the id of the first waiting task of the opposite side (to be signalled in the queue's taskset) or 0xFFFFFFFF.
+namespace spurs_queue {
+s32 push(u8* line, u8* buffer, const u8* entry, u32* waiter);  // 0, CELL_SPURS_TASK_ERROR_AGAIN (full), _BUSY (a push is in progress), _PERM (direction)
+s32 pop(u8* line, u8* buffer, u8* out, u32* waiter);           // 0, _AGAIN (empty), _BUSY (a pop is in progress), _PERM
+u32 size(const u8* line);                                      // entries pushed and not yet popped (an entry being popped still counts)
+s32 clear(u8* line);                                           // 0 or _BUSY
+}  // namespace spurs_queue
+
 // Layout helpers for tests and the library glue.
 inline u32 task_context_save_size(const u32 ls_pattern[4]) {
   u32 blocks = 0;

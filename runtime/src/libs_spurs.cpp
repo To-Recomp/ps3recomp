@@ -687,7 +687,7 @@ u64 queue_detach(Args& a) {
   return 0;
 }
 // ---- CellSpursQueue (128 bytes). The layout is the one the SPU side queue code of the game's task images reads and writes (found by running that
-// code on hand built queues): +0 pop counter, +4 push counter (free running entry counts; the value is stored bitwise inverted while a pop / push is
+// code on hand built queues): +0 pop counter, +4 push counter (both run through [0, 2 * depth) and wrap to 0; the value is stored bitwise inverted while a pop / push is
 // in progress), +8 entry size, +12 depth, +0x10 u64 buffer, +0x18 SPU port of the attached event queue (0xFFFFFFFF: none), +0x1C direction,
 // +0x20 waiting poppers {count, task ids[15]}, +0x30 waiting pushers, +0x40 / +0x50 the matching secondary lists, +0x60 u64 taskset whose tasks are signalled (the SPU
 // side halts when it is 0). An SPU pop begins by flagging +0 (~n), copies the entry at (n mod depth) * size, and ends by storing n + 1. ----
@@ -745,58 +745,92 @@ u64 _cellSpursLFQueueInitialize(Args& a) {
 u64 cellSpursQueueAttachLv2EventQueue(Args& a) { return queue_attach(a); }
 u64 cellSpursLFQueueAttachLv2EventQueue(Args& a) { return queue_attach(a); }
 u64 cellSpursLFQueueDetachLv2EventQueue(Args& a) { return queue_detach(a); }
-u64 cellSpursQueuePushBody(Args& a) {
-  // (queue, entry*, blocking)
+// Common part of the PPU side queue operations: finds the queue (a CellSpursQueue, not an LFQueue) and its owning taskset.
+bool spurs_queue_of(Args& a, ea_t q, u32* owner) {
+  std::lock_guard<std::mutex> lk(g_m);
+  auto it = g_queues.find(q);
+  if (it == g_queues.end() || it->second.lf) return false;
+  *owner = it->second.owner;
+  return true;
+}
+void queue_wake(u32 owner, u32 waiter) {
+  if (waiter == 0xFFFFFFFFu) return;
+  auto o = queue_spurs(owner);
+  if (!o) return;
+  bool wake = false;
+  const s32 rc = o->k->ops().send_signal(owner, waiter, &wake);
+  if (rc && rc != static_cast<s32>(CELL_SPURS_TASK_ERROR_SRCH)) fatal("CellSpursQueue: signalling task %u of taskset 0x%08x failed (0x%08x)", waiter, owner, static_cast<unsigned>(rc));
+  if (wake) o->k->wake();
+}
+u64 spurs_queue_xfer(Args& a, bool push) {
+  // (queue, entry*, blocking): push copies the guest entry into the queue, pop copies the oldest entry out
   const ea_t q = a.ptr(0), entry = a.ptr(1);
   const bool blocking = a.u32_(2) != 0;
   if (!q || !entry) return E(CELL_SPURS_TASK_ERROR_NULL_POINTER);
   if (q & 127) return E(CELL_SPURS_TASK_ERROR_ALIGN);
   u32 owner;
-  {
-    std::lock_guard<std::mutex> lk(g_m);
-    auto it = g_queues.find(q);
-    if (it == g_queues.end() || it->second.lf) return E(CELL_SPURS_TASK_ERROR_STAT);
-    owner = it->second.owner;
-  }
-  Memory& m = a.mem;
-  const u32 dir = m.r32(q + 0x1C);
-  if (dir != 2 && dir != 3) return E(CELL_SPURS_TASK_ERROR_PERM);   // PPU2SPU / ANY2ANY
-  const u32 size = m.r32(q + 8), depth = m.r32(q + 12);
+  if (!spurs_queue_of(a, q, &owner)) return E(CELL_SPURS_TASK_ERROR_STAT);
+  const u64 buffer = a.mem.r64(q + 0x10);
   for (;;) {
-    u32 waiter = 0;
-    bool signal = false;
-    {
-      std::lock_guard<std::mutex> g(spu::reservation_mutex());
-      const u32 w0 = m.r32(q), w1 = m.r32(q + 4);
-      if (static_cast<s32>(w1) < 0) return E(CELL_SPURS_TASK_ERROR_BUSY);   // a push is in progress
-      const u32 popped = static_cast<s32>(w0) < 0 ? ~w0 : w0;               // an entry being popped still occupies its slot
-      if (w1 - popped < depth) {
-        const u64 buffer = m.r64(q + 0x10);
-        m.write(static_cast<ea_t>(buffer + static_cast<u64>(w1 % depth) * size), P(entry), size);
-        std::atomic_thread_fence(std::memory_order_release);
-        m.w32(q + 4, w1 + 1);
-        if (const u8 n = P(q)[0x20]; n != 0) { waiter = P(q)[0x21]; signal = true; }   // wake the first waiting popper; it removes itself from the list
-      } else if (!blocking) {
-        return E(CELL_SPURS_TASK_ERROR_AGAIN);
-      } else {
-        waiter = 0xFFFFFFFFu;
-      }
-    }
-    if (waiter == 0xFFFFFFFFu) {   // full: wait for an SPU pop to free a slot
+    u32 waiter;
+    const s32 rc = push ? spu::spurs_queue::push(P(q), P(static_cast<ea_t>(buffer)), P(entry), &waiter) : spu::spurs_queue::pop(P(q), P(static_cast<ea_t>(buffer)), P(entry), &waiter);
+    if (rc == static_cast<s32>(CELL_SPURS_TASK_ERROR_AGAIN) && blocking) {   // full / empty: wait for the SPU side (the attached event queue is not needed to poll)
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
       continue;
     }
-    if (signal) {
-      if (auto o = queue_spurs(owner)) {
-        bool wake = false;
-        const s32 rc = o->k->ops().send_signal(owner, waiter, &wake);
-        if (rc && rc != static_cast<s32>(CELL_SPURS_TASK_ERROR_SRCH)) fatal("cellSpursQueuePushBody: signalling task %u of taskset 0x%08x failed (0x%08x)", waiter, owner, static_cast<unsigned>(rc));
-        if (wake) o->k->wake();
-      }
-    }
+    if (rc) return E(static_cast<u32>(rc));
+    queue_wake(owner, waiter);
     return 0;
   }
 }
+u64 cellSpursQueuePushBody(Args& a) { return spurs_queue_xfer(a, true); }
+u64 cellSpursQueuePopBody(Args& a) { return spurs_queue_xfer(a, false); }
+// (queue) -> value or error; signatures of the following are inferred from the SDK naming (cellSync analogues)
+u64 cellSpursQueueSize(Args& a) {
+  u32 owner;
+  if (!a.ptr(0)) return E(CELL_SPURS_TASK_ERROR_NULL_POINTER);
+  if (a.ptr(0) & 127) return E(CELL_SPURS_TASK_ERROR_ALIGN);
+  if (!spurs_queue_of(a, a.ptr(0), &owner)) return E(CELL_SPURS_TASK_ERROR_STAT);
+  return spu::spurs_queue::size(P(a.ptr(0)));
+}
+u64 cellSpursQueueDepth(Args& a) {
+  u32 owner;
+  if (!a.ptr(0)) return E(CELL_SPURS_TASK_ERROR_NULL_POINTER);
+  if (a.ptr(0) & 127) return E(CELL_SPURS_TASK_ERROR_ALIGN);
+  if (!spurs_queue_of(a, a.ptr(0), &owner)) return E(CELL_SPURS_TASK_ERROR_STAT);
+  return a.mem.r32(a.ptr(0) + 12);
+}
+u64 cellSpursQueueGetEntrySize(Args& a) {
+  u32 owner;
+  if (!a.ptr(0)) return E(CELL_SPURS_TASK_ERROR_NULL_POINTER);
+  if (a.ptr(0) & 127) return E(CELL_SPURS_TASK_ERROR_ALIGN);
+  if (!spurs_queue_of(a, a.ptr(0), &owner)) return E(CELL_SPURS_TASK_ERROR_STAT);
+  return a.mem.r32(a.ptr(0) + 8);
+}
+u64 cellSpursQueueGetDirection(Args& a) {   // (queue, u32* direction)
+  u32 owner;
+  if (!a.ptr(0) || !a.ptr(1)) return E(CELL_SPURS_TASK_ERROR_NULL_POINTER);
+  if (a.ptr(0) & 127) return E(CELL_SPURS_TASK_ERROR_ALIGN);
+  if (!spurs_queue_of(a, a.ptr(0), &owner)) return E(CELL_SPURS_TASK_ERROR_STAT);
+  a.mem.w32(a.ptr(1), a.mem.r32(a.ptr(0) + 0x1C));
+  return 0;
+}
+u64 cellSpursQueueGetTasksetAddress(Args& a) {   // (queue, taskset**)
+  u32 owner;
+  if (!a.ptr(0) || !a.ptr(1)) return E(CELL_SPURS_TASK_ERROR_NULL_POINTER);
+  if (a.ptr(0) & 127) return E(CELL_SPURS_TASK_ERROR_ALIGN);
+  if (!spurs_queue_of(a, a.ptr(0), &owner)) return E(CELL_SPURS_TASK_ERROR_STAT);
+  a.mem.w32(a.ptr(1), owner);
+  return 0;
+}
+u64 cellSpursQueueClear(Args& a) {
+  u32 owner;
+  if (!a.ptr(0)) return E(CELL_SPURS_TASK_ERROR_NULL_POINTER);
+  if (a.ptr(0) & 127) return E(CELL_SPURS_TASK_ERROR_ALIGN);
+  if (!spurs_queue_of(a, a.ptr(0), &owner)) return E(CELL_SPURS_TASK_ERROR_STAT);
+  return E(static_cast<u32>(spu::spurs_queue::clear(P(a.ptr(0)))));
+}
+u64 cellSpursQueueDetachLv2EventQueue(Args& a) { return queue_detach(a); }
 
 // ---- CellSyncLFQueue push (the layout cellSync documents, as used by cellSpursLFQueue; ANY2ANY keeps the "waiting poppers" pack in halfword 3 of
 // the first quadword instead of the word at +0x30 -- derived from the SPU side pop code of the game's task image, see docs/SPU.md) ----
@@ -1085,6 +1119,14 @@ void register_lib_spurs(Runtime& r) {
   HLE_ADD(h, S, _cellSpursQueueInitialize);
   HLE_ADD(h, S, cellSpursQueueAttachLv2EventQueue);
   HLE_ADD(h, S, cellSpursQueuePushBody);
+  HLE_ADD(h, S, cellSpursQueuePopBody);
+  HLE_ADD(h, S, cellSpursQueueSize);
+  HLE_ADD(h, S, cellSpursQueueDepth);
+  HLE_ADD(h, S, cellSpursQueueGetEntrySize);
+  HLE_ADD(h, S, cellSpursQueueGetDirection);
+  HLE_ADD(h, S, cellSpursQueueGetTasksetAddress);
+  HLE_ADD(h, S, cellSpursQueueClear);
+  HLE_ADD(h, S, cellSpursQueueDetachLv2EventQueue);
   HLE_ADD(h, S, _cellSpursLFQueueInitialize);
   HLE_ADD(h, S, _cellSpursLFQueuePushBody);
   HLE_ADD(h, S, cellSpursLFQueueAttachLv2EventQueue);

@@ -468,6 +468,200 @@ void test_loud_failures() {
   }
 }
 
+// ---- CellSpursQueue: the PPU side operations against the SPU side begin / end pop protocol (hand assembled, as the SDK's queue code does it) ----
+constexpr u32 kQ = 0x70000, kQBuf = 0x71000, kQDepth = 8;
+
+void queue_init(Env& env, u32 dir) {
+  std::memset(env.ram.data() + kQ, 0, 128);
+  env.put32(kQ + 8, 16);
+  env.put32(kQ + 12, kQDepth);
+  env.put32(kQ + 0x14, kQBuf);   // u64 buffer
+  env.put32(kQ + 0x18, 0xFFFFFFFFu);
+  env.put32(kQ + 0x1C, dir);
+  env.put32(kQ + 0x64, kTaskset);
+}
+
+// Pops `count` entries: begin (getllar, wait for W0 >= 0 and W0 != W1, store ~W0, putllc), copy the entry (slot W0 mod depth) to the output array,
+// end (getllar, store ~cur + 1, putllc). Both putllc retry from their getllar.
+P make_popper(u32 out, u32 count) {
+  P p;
+  p.set_sp();
+  p.li(40, kQ); p.li(41, kQBuf); p.li(42, out); p.li(43, count);
+  p.e(s::fsmbi(20, 0xF000));                          // selects word 0
+  const u32 loop = p.here();
+  auto getllar = [&] {
+    p.ch(MFC_LSA, 0x80); p.ch(MFC_EAH, 0); p.e(s::wrch(MFC_EAL, 40)); p.ch(MFC_Size, 128); p.ch(MFC_TagID, 0); p.ch(MFC_Cmd, MFC_GETLLAR);
+    p.e(s::rdch(9, MFC_RdAtomicStat));
+    p.e(s::lqa(10, 0x80));
+  };
+  auto putllc = [&] {
+    p.ch(MFC_LSA, 0x80); p.ch(MFC_EAH, 0); p.e(s::wrch(MFC_EAL, 40)); p.ch(MFC_Size, 128); p.ch(MFC_TagID, 0); p.ch(MFC_Cmd, MFC_PUTLLC);
+    p.e(s::rdch(9, MFC_RdAtomicStat));
+  };
+  // begin
+  const u32 begin = p.here();
+  getllar();
+  p.e(s::rotqbyi(11, 10, 4));                         // W1
+  p.e(s::cgti(12, 10, -1));                           // W0 >= 0
+  p.e(s::brz(12, -static_cast<s32>((p.here() - begin) / 4)));   // a pop is in progress: retry
+  p.e(s::ceq(13, 10, 11));
+  p.e(s::brnz(13, -static_cast<s32>((p.here() - begin) / 4)));  // empty: retry
+  p.e(s::nor(14, 10, 10));
+  p.e(s::selb(15, 10, 14, 20));
+  p.e(s::stqa(15, 0x80));
+  putllc();
+  p.e(s::brnz(9, -static_cast<s32>((p.here() - begin) / 4)));   // reservation lost: retry
+  p.e(s::andi(17, 10, kQDepth - 1));
+  p.e(s::shli(17, 17, 4));
+  p.e(s::a(18, 41, 17));
+  p.dma(0x4010, 18, 16, MFC_GET);
+  p.dma(0x4010, 42, 16, MFC_PUT);
+  p.e(s::ai(42, 42, 16));
+  // end
+  const u32 end = p.here();
+  getllar();
+  p.e(s::nor(14, 10, 10));
+  p.e(s::ai(14, 14, 1));
+  p.e(s::ceqi(16, 14, 2 * kQDepth));
+  p.e(s::andc(14, 14, 16));                           // n + 1 == 2 * depth wraps to 0
+  p.e(s::selb(15, 10, 14, 20));
+  p.e(s::stqa(15, 0x80));
+  putllc();
+  p.e(s::brnz(9, -static_cast<s32>((p.here() - end) / 4)));
+  p.e(s::ai(43, 43, -1));
+  p.e(s::brnz(43, -static_cast<s32>((p.here() - loop) / 4)));
+  p.syscall(0);
+  return p;
+}
+
+void test_queue_ppu_ops() {
+  Env env(1);
+  queue_init(env, 3);
+  u8* line = env.ram.data() + kQ;
+  u8* buf = env.ram.data() + kQBuf;
+  u8 e[16] = {}, out[16];
+  u32 waiter;
+  auto set_entry = [&](u32 v) { u32 b = be32(v); std::memcpy(e, &b, 4); };
+  auto first = [&] { u32 v; std::memcpy(&v, out, 4); return be32(v); };
+  CHECK_EQ(spurs_queue::size(line), 0u);
+  CHECK_EQ(static_cast<u32>(spurs_queue::pop(line, buf, out, &waiter)), static_cast<u32>(CELL_SPURS_TASK_ERROR_AGAIN));   // empty
+  for (u32 i = 0; i < kQDepth; i++) { set_entry(100 + i); CHECK_EQ(spurs_queue::push(line, buf, e, &waiter), 0); }
+  CHECK_EQ(spurs_queue::size(line), kQDepth);
+  set_entry(999);
+  CHECK_EQ(static_cast<u32>(spurs_queue::push(line, buf, e, &waiter)), static_cast<u32>(CELL_SPURS_TASK_ERROR_AGAIN));       // full
+  CHECK_EQ(env.get32(kQ + 4), kQDepth);                                                                                         // push counter
+  for (u32 i = 0; i < 3; i++) { CHECK_EQ(spurs_queue::pop(line, buf, out, &waiter), 0); CHECK_EQ(first(), 100 + i); }          // FIFO
+  CHECK_EQ(env.get32(kQ), 3u);
+  CHECK_EQ(spurs_queue::push(line, buf, e, &waiter), 0);                                                                         // wraps to slot 0
+  CHECK_EQ(env.get32(kQBuf), 999u);
+  CHECK_EQ(spurs_queue::size(line), kQDepth - 3 + 1);
+  // an SPU pop in progress (W0 = ~3): the PPU may not pop, and the slot stays occupied
+  env.put32(kQ, ~3u);
+  CHECK_EQ(static_cast<u32>(spurs_queue::pop(line, buf, out, &waiter)), static_cast<u32>(CELL_SPURS_TASK_ERROR_BUSY));
+  CHECK_EQ(static_cast<u32>(spurs_queue::clear(line)), static_cast<u32>(CELL_SPURS_TASK_ERROR_BUSY));
+  env.put32(kQ, 4u);
+  // a push in progress (W1 = ~n): that entry is not available to a pop
+  env.put32(kQ, 9u);
+  env.put32(kQ + 4, ~9u);
+  CHECK_EQ(static_cast<u32>(spurs_queue::pop(line, buf, out, &waiter)), static_cast<u32>(CELL_SPURS_TASK_ERROR_AGAIN));
+  CHECK_EQ(static_cast<u32>(spurs_queue::push(line, buf, e, &waiter)), static_cast<u32>(CELL_SPURS_TASK_ERROR_BUSY));
+  env.put32(kQ + 4, 12u);
+  CHECK_EQ(spurs_queue::size(line), 3u);
+  CHECK_EQ(spurs_queue::clear(line), 0);
+  CHECK_EQ(env.get32(kQ), 12u);
+  CHECK_EQ(spurs_queue::size(line), 0u);
+  // counters wrap at 2 * depth: W1 = 15 (slot 7) -> 0, a queue holding entries across the wrap
+  env.put32(kQ, 14u);
+  env.put32(kQ + 4, 15u);
+  set_entry(555);
+  CHECK_EQ(spurs_queue::push(line, buf, e, &waiter), 0);
+  CHECK_EQ(env.get32(kQ + 4), 0u);
+  CHECK_EQ(env.get32(kQBuf + 16 * 7), 555u);
+  CHECK_EQ(spurs_queue::size(line), 2u);                    // (0 - 14) mod 16
+  CHECK_EQ(spurs_queue::pop(line, buf, out, &waiter), 0);   // slot 14 mod 8 = 6
+  CHECK_EQ(spurs_queue::pop(line, buf, out, &waiter), 0);
+  CHECK_EQ(first(), 555u);
+  CHECK_EQ(env.get32(kQ), 0u);                              // 15 + 1 wraps
+  CHECK_EQ(static_cast<u32>(spurs_queue::pop(line, buf, out, &waiter)), static_cast<u32>(CELL_SPURS_TASK_ERROR_AGAIN));
+  env.put32(kQ, 12u);
+  env.put32(kQ + 4, 12u);
+  // waiters: the first id of the list of the opposite side is reported
+  env.ram[kQ + 0x20] = 2; env.ram[kQ + 0x21] = 7; env.ram[kQ + 0x22] = 9;   // two waiting poppers
+  env.ram[kQ + 0x30] = 1; env.ram[kQ + 0x31] = 4;                          // one waiting pusher
+  CHECK_EQ(spurs_queue::push(line, buf, e, &waiter), 0);      // the queue was empty: wake the first waiting popper
+  CHECK_EQ(waiter, 7u);
+  CHECK_EQ(spurs_queue::push(line, buf, e, &waiter), 0);      // an entry is already there: the wake in flight covers it
+  CHECK_EQ(waiter, 0xFFFFFFFFu);
+  CHECK_EQ(spurs_queue::pop(line, buf, out, &waiter), 0);     // not full: no pusher waits for room
+  CHECK_EQ(waiter, 0xFFFFFFFFu);
+  CHECK_EQ(spurs_queue::pop(line, buf, out, &waiter), 0);
+  for (u32 i = 0; i < kQDepth; i++) CHECK_EQ(spurs_queue::push(line, buf, e, &waiter), 0);
+  CHECK_EQ(spurs_queue::pop(line, buf, out, &waiter), 0);     // the queue was full: wake the first waiting pusher
+  CHECK_EQ(waiter, 4u);
+  CHECK_EQ(spurs_queue::pop(line, buf, out, &waiter), 0);
+  CHECK_EQ(waiter, 0xFFFFFFFFu);
+  // directions: PPU2SPU only pushes from the PPU, SPU2PPU only pops
+  env.put32(kQ + 0x1C, 2);
+  CHECK_EQ(static_cast<u32>(spurs_queue::pop(line, buf, out, &waiter)), static_cast<u32>(CELL_SPURS_TASK_ERROR_PERM));
+  env.put32(kQ + 0x1C, 1);
+  CHECK_EQ(static_cast<u32>(spurs_queue::push(line, buf, e, &waiter)), static_cast<u32>(CELL_SPURS_TASK_ERROR_PERM));
+  env.put32(kQ + 0x1C, 0);
+  CHECK_EQ(static_cast<u32>(spurs_queue::push(line, buf, e, &waiter)), static_cast<u32>(CELL_SPURS_TASK_ERROR_PERM));
+}
+
+// Two PPU threads push 2 x 200 unique entries (blocking while full) while two SPU tasks pop 200 each: nothing lost, nothing duplicated, per producer order kept.
+void test_queue_stress() {
+  Env env(2);
+  env.workload();
+  queue_init(env, 3);
+  const u32 kPer = 200, kOut[2] = {0x90000, 0x94000};
+  u32 elf[2], id[2] = {99, 99};
+  for (int i = 0; i < 2; i++) {
+    elf[i] = env.image(make_popper(kOut[i], kPer), 0x40000 + 0x4000 * i, {{1, 0x4000, 0x100, std::vector<u8>(16, 0), 6}});
+    CHECK_EQ(env.k->ops().create_task(kTaskset, &id[i], elf[i], 0, 0, nullptr, nullptr), 0);
+  }
+  std::vector<std::thread> producers;
+  for (u32 t = 0; t < 2; t++)
+    producers.emplace_back([&, t] {
+      u8* line = env.ram.data() + kQ;
+      u8* buf = env.ram.data() + kQBuf;
+      for (u32 i = 0; i < kPer; i++) {
+        u8 e[16] = {};
+        const u32 v = be32(1000 * (t + 1) + i);
+        std::memcpy(e, &v, 4);
+        u32 waiter;
+        s32 rc;
+        while ((rc = spurs_queue::push(line, buf, e, &waiter)) == static_cast<s32>(CELL_SPURS_TASK_ERROR_AGAIN)) std::this_thread::sleep_for(std::chrono::microseconds(50));
+        CHECK_EQ(rc, 0);
+      }
+    });
+  for (int i = 0; i < 2; i++) CHECK_EQ(env.k->ops().task_start(kTaskset, id[i]), 0);
+  env.k->wake();
+  for (auto& th : producers) th.join();
+  CHECK(env.wait_for([&] { return !env.bit(tsoff::enabled, id[0]) && !env.bit(tsoff::enabled, id[1]); }, 20000));
+  CHECK(env.fatals.empty());
+  for (auto& f : env.fatals) std::fprintf(stderr, "fatal: %s\n", f.c_str());
+  std::vector<int> seen(2 * 1000 + kPer + 1000, 0);
+  u32 last[2][2] = {{0, 0}, {0, 0}};   // [consumer][producer]: last index seen
+  bool order_ok = true;
+  for (int c = 0; c < 2; c++)
+    for (u32 i = 0; i < kPer; i++) {
+      const u32 v = env.get32(kOut[c] + 16 * i);
+      CHECK(v >= 1000 && v < 3000 && (v % 1000) < kPer);
+      if (v < 1000 || v >= 3000) continue;
+      seen[v]++;
+      const u32 prod = v / 1000 - 1, idx = v % 1000;
+      if (idx < last[c][prod]) order_ok = false;
+      last[c][prod] = idx;
+    }
+  bool exact = true;
+  for (u32 t = 0; t < 2; t++) for (u32 i = 0; i < kPer; i++) if (seen[1000 * (t + 1) + i] != 1) exact = false;
+  CHECK(exact);
+  CHECK(order_ok);
+  CHECK_EQ(env.get32(kQ), (2 * kPer) % (2 * kQDepth));      // both counters wrapped at 2 * depth
+  CHECK_EQ(env.get32(kQ + 4), (2 * kPer) % (2 * kQDepth));
+}
+
 }  // namespace
 
 int main() {
@@ -479,5 +673,7 @@ int main() {
   test_task_send_event();
   test_job_queue();
   test_loud_failures();
+  test_queue_ppu_ops();
+  test_queue_stress();
   return finish("spu_test_spurs");
 }

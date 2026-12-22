@@ -42,6 +42,7 @@ struct FunctionSpec
     std::string fallthrough;          // host function that follows (called when the code runs off the end), may be empty
     bool poll = true;
     bool comments = true;             // keep the per-instruction disassembly comment
+    std::vector<std::pair<uint32_t, uint32_t>> data; // [begin, end) address ranges inside the function that hold data (jump tables)
 };
 
 struct FunctionStats
@@ -51,6 +52,7 @@ struct FunctionStats
     std::map<std::string, size_t> unimplemented_what; // untranslated instruction -> count
     size_t jump_tables_used = 0;
     size_t indirect_unresolved = 0;   // `bctr` left to the run-time dispatcher
+    std::vector<std::string> notes;   // address and reason of each untranslated instruction
 };
 
 // Emits `PPC_FUNC(name) { ... }` for the function.

@@ -1,6 +1,7 @@
 // ppu-dis: print instruction words as assembler text (used by tests/ppu_roundtrip.py against LLVM's assembler).
 //   ppu-dis --fuzz <per-op> [seed]     random operand fields for every instruction of the table
-//   ppu-dis <module> [--text-only]     every word of the executable segments of a plain ELF/PRX that decodes
+//   ppu-dis <module>                   every word of the executable segments of a plain ELF/PRX that decodes
+//   ppu-dis <module> --at <hex link address> [count]   a listing with addresses (relocations are not applied)
 // Output: one line per word: `0xWORD<TAB>flags<TAB>text`, flags is the table flag byte in hex.
 #include <cstdio>
 #include <cstring>
@@ -47,6 +48,26 @@ int main(int argc, char** argv)
     {
         std::fprintf(stderr, "ppu-dis: %s\n", err.c_str());
         return 1;
+    }
+    if (argc >= 4 && !std::strcmp(argv[2], "--at"))
+    {
+        uint32_t a = uint32_t(std::strtoul(argv[3], nullptr, 16));
+        unsigned n = argc > 4 ? unsigned(std::atoi(argv[4])) : 16;
+        for (unsigned i = 0; i < n; i++, a += 4)
+        {
+            uint32_t w;
+            if (!m.read32(a, w))
+            {
+                std::printf("%08X: <unmapped>\n", a);
+                break;
+            }
+            ppu::Insn in;
+            if (ppu::decode(w, a, in))
+                std::printf("%08X: %08X  %s\n", a, w, ppu::format(in).c_str());
+            else
+                std::printf("%08X: %08X  <data/invalid>\n", a, w);
+        }
+        return 0;
     }
     std::set<uint32_t> seen;
     size_t invalid = 0, total = 0;

@@ -1,11 +1,14 @@
 // ps3-info <elf|prx> [--relocs] [--nid NAME]   : print the structure of a plain PS3 executable.
 //        ps3-info nid <name>...                 : print the NID of function names.
+#include <algorithm>
 #include <cstdio>
+#include "ppu.hpp"
 #include <cstring>
 #include <map>
 #include <set>
 #include <string>
 
+#include "ps3rec/analysis.hpp"
 #include "ps3rec/elf.hpp"
 #include "ps3rec/nid.hpp"
 
@@ -38,6 +41,7 @@ int main(int argc, char** argv)
         return 2;
     }
     bool show_relocs = argc > 2 && !std::strcmp(argv[2], "--relocs");
+    bool do_analyse = argc > 2 && !std::strcmp(argv[2], "--analyse");
     Module m;
     std::string err;
     if (!m.parse(argv[1], err))
@@ -109,6 +113,71 @@ int main(int argc, char** argv)
         std::printf("image at 0x%08x: %u bytes, %u relocations applied, %zu errors\n", img.base, img.size, img.reloc_applied, img.errors.size());
         for (auto& e : img.errors)
             std::printf("  error: %s\n", e.c_str());
+    }
+    if (do_analyse)
+    {
+        Image im = m.build_image(m.is_prx() ? 0x01000000 : 0x10000);
+        Analysis A = analyse(m, im);
+        const AnalysisStats& st = A.stats;
+        std::printf("\nanalysis at 0x%08x: toc 0x%08x\n", A.base, A.toc);
+        std::printf("  functions %zu, instructions %zu, code %zu bytes, covered %zu bytes (%.1f%%)\n", st.functions, st.instructions, st.code_bytes,
+                    st.covered_bytes, st.code_bytes ? 100.0 * double(st.covered_bytes) / double(st.code_bytes) : 0.0);
+        static const struct { uint32_t bit; const char* name; } names[] = { { ORIGIN_ENTRY, "entry" }, { ORIGIN_EXPORT, "export" }, { ORIGIN_OPD, "descriptor" },
+            { ORIGIN_CALL, "bl target" }, { ORIGIN_TAILCALL, "tail call" }, { ORIGIN_SWEEP, "sweep" }, { ORIGIN_IMPORT_STUB, "import stub" } };
+        for (auto& n : names)
+            std::printf("  origin %-12s %zu\n", n.name, st.by_origin.count(n.bit) ? st.by_origin.at(n.bit) : size_t(0));
+        std::printf("  import thunks %zu, indirect tail calls %zu, indirect calls %zu\n", st.import_thunks, st.indirect_tail_calls, st.indirect_calls);
+        std::printf("  jump tables resolved %zu, unresolved bctr %zu, undecodable words reached %zu, distinct TOC values %zu\n", st.jump_tables_resolved,
+                    st.jump_tables_unresolved, st.undecodable_in_functions, st.tocs.size());
+        if (argc > 3 && !std::strcmp(argv[3], "--gaps"))
+        {
+            std::vector<std::pair<uint32_t, uint32_t>> cov;
+            for (auto& [e, f] : A.functions)
+                cov.emplace_back(e, f.end);
+            std::sort(cov.begin(), cov.end());
+            size_t shown = 0, decodable_gap_bytes = 0;
+            for (auto& r : A.code_ranges)
+            {
+                uint32_t a = r.first;
+                for (auto& cv : cov)
+                {
+                    if (cv.second <= r.first || cv.first >= r.second)
+                        continue;
+                    if (cv.first > a)
+                    {
+                        // gap [a, cv.first)
+                        uint32_t w;
+                        ppu::Insn in;
+                        bool ok = im.base <= a && a - im.base + 4 <= im.mem.size();
+                        size_t n = 0;
+                        if (ok)
+                        {
+                            for (uint32_t q = a; q < cv.first; q += 4)
+                            {
+                                const uint8_t* p = &im.mem[q - im.base];
+                                w = uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
+                                if (ppu::decode(w, q, in))
+                                    n += 4;
+                            }
+                        }
+                        decodable_gap_bytes += n;
+                        if (cv.first - a >= 16 && n * 2 > (cv.first - a) && shown < 40)
+                        {
+                            const uint8_t* p = &im.mem[a - im.base];
+                            w = uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
+                            ppu::decode(w, a, in);
+                            std::printf("  gap 0x%08x..0x%08x (%u bytes, %zu decodable) first: %s\n", a, cv.first, cv.first - a, n,
+                                        in.valid() ? ppu::format(in).c_str() : "?");
+                            shown++;
+                        }
+                    }
+                    a = std::max(a, cv.second);
+                }
+            }
+            std::printf("  decodable bytes outside functions: %zu\n", decodable_gap_bytes);
+        }
+        for (size_t i = 0; i < A.unresolved_bctr.size() && i < 20; i++)
+            std::printf("  unresolved bctr at 0x%08x\n", A.unresolved_bctr[i]);
     }
     if (show_relocs)
         for (const Reloc& r : m.relocs)

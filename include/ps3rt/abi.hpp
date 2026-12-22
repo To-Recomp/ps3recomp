@@ -289,6 +289,7 @@ struct PS3ModuleDesc
     uint64_t file_hash;          // FNV-1a 64 of the translated file, same check
     const PS3FuncMapping* funcs; // sorted by guest address
     size_t func_count;
+    uint32_t entry_opd;          // guest address of the descriptor of the entry (ELF e_entry / module_start export), 0 if none
 };
 
 extern "C"

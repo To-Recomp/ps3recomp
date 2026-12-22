@@ -1,0 +1,13 @@
+# Placement of the PRX modules in the guest address space. The translation and the run-time must agree, so both read this
+# file (the run-time through the PS3ModuleDesc that ps3-gen generates).
+#
+# The EBOOT (ET_EXEC) always sits at its link address. PRX modules are placed one after the other starting at first_base, in
+# `order` first and alphabetically for the rest; each takes its extent (end of the last segment) rounded up to `align`, plus
+# `gap` bytes of unmapped guard space. A module can be pinned in [bases].
+[layout]
+first_base = 0x01000000
+align = 0x10000
+gap = 0x10000
+order = ["TLSYSTEM", "TLGRAPHIC", "TLGRAPHICTC2", "TLFONT", "TLHUD", "TLINPUT", "MOVIESOUND", "RATATOSK", "SELECTOR", "SYMPHONIA"]
+
+[bases]

@@ -538,6 +538,11 @@ Flow emit(const Insn& in, const Env& env, std::string& out)
         std::string cond = branch_condition(w, in, true);
         const bool always = cond.empty();
         std::string pre = always ? "" : "if (" + cond + ") ";
+        if (in.lk && in.target == addr + 4)
+        {
+            w.ln("ctx.lr = 0x%X; // bcl .+4: get-program-counter idiom", addr + 4);
+            return Flow::Next;
+        }
         if (in.lk)
         {
             // conditional call: sets LR and calls when taken
@@ -814,9 +819,26 @@ void emit_function(const FunctionSpec& spec, std::string& out, FunctionStats* st
     env.func_name = spec.func_name;
     env.poll = spec.poll;
     bool open_end = true;
+    auto is_data = [&](uint32_t a) {
+        for (auto& r : spec.data)
+            if (a >= r.first && a < r.second)
+                return true;
+        return false;
+    };
     for (size_t i = 0; i < spec.words.size(); i++)
     {
         uint32_t addr = begin + uint32_t(i) * 4;
+        if (is_data(addr))
+        {
+            if (spec.comments)
+            {
+                char t[64];
+                std::snprintf(t, sizeof t, "\t// %08X: .long 0x%08X (jump table data)\n", addr, spec.words[i]);
+                out += t;
+            }
+            open_end = false; // the instruction in front of a table never falls into it
+            continue;
+        }
         if (labels.count(addr))
         {
             char l[40];
@@ -842,7 +864,11 @@ void emit_function(const FunctionSpec& spec, std::string& out, FunctionStats* st
             if (stats)
             {
                 if (f == Flow::Unimpl)
+                {
                     stats->unimplemented_what[insns[i].i().name]++;
+                    size_t p = body.find("ps3rt_unimplemented(");
+                    stats->notes.push_back(body.substr(p, body.find('\n', p) - p));
+                }
                 if (insns[i].op == Op::BCCTR && !insns[i].lk && env.jump_targets)
                     stats->jump_tables_used++;
                 else if (insns[i].op == Op::BCCTR && !insns[i].lk && (insns[i].d & 16))

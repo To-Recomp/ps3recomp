@@ -1044,7 +1044,7 @@ void RsxGpu::shutdown() {
   d.stop = true;
   d.clock_cv.notify_all();
   d.vb_cv.notify_all();
-  log_info("[rsx] shutdown: %llu draw calls, %llu frames presented, FIFO put=0x%X get=0x%X ref=0x%X", static_cast<unsigned long long>(draw_calls()),
+  log(LogLevel::Info, "[rsx] shutdown: %llu draw calls, %llu frames presented, FIFO put=0x%X get=0x%X ref=0x%X", static_cast<unsigned long long>(draw_calls()),
            static_cast<unsigned long long>(frames_presented()), d.mem->r32(d.at.ctrl_ea), d.mem->r32(d.at.ctrl_ea + 4), d.mem->r32(d.at.ctrl_ea + 8));
   if (d.gpu_thread.joinable()) d.gpu_thread.join();
   if (d.clock_thread.joinable()) d.clock_thread.join();

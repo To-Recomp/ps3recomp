@@ -163,8 +163,8 @@ int watch_fault(u64 host_addr, bool is_write, bool write_known) {
 #if defined(__x86_64__) || defined(_M_X64)
   // exact: the caller single-steps this one instruction, then the page is armed again (no access is missed)
   t_step_page = page;
-  t_step_ea = ea;
   t_step_log = hit && write_known && is_write;
+  if (hit) t_step_ea = ea;
   return 2;
 #else
   // open the page; the helper thread arms it again shortly (accesses by other threads in that window are missed)

@@ -20,3 +20,7 @@ Static recompiler and run-time for PlayStation 3 games (Cell PPU, SPU, RSX). Gam
 - Differential tests against an independent reference are the correctness bar for the instruction sets.
 - Heavy jobs one at a time (`flock /var/tmp/heavy.lock nice -n 19 ...`), builds `-j4`, build trees under `/var/tmp`.
 - Base for the PPU front end: the MIT-licensed XenonRecomp already vendored in `tov-recomp/xenon` (PPC64 + VMX recompiler); keep its license file and attribution when importing it.
+- **Guest thread**: a PPU thread of the program, run on its own host thread with a large stack (the host call stack is the guest call stack). `ThreadExit` is the C++ exception that unwinds it.
+- **HLE entry**: the run-time record of a library function (library, NID, host function, descriptor address). Imports nobody implements resolve to a trap entry that aborts with library and NID when called.
+- **Gpu**: the interface between `cellGcmSys` and the RSX implementation (`include/ps3rt/gpu.hpp`); `AbortingGpu` by default, `NullGpu` for bring-up.
+- **Front end**: the host side of cellPad, cellAudio and cellSysutil events (`include/ps3rt/frontend.hpp`); SDL2 implements it.

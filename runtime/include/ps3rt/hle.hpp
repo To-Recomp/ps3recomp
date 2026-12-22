@@ -83,7 +83,7 @@ class Hle {
   static constexpr ea_t kVarBase = 0x0F200000;    // HLE variables
   static constexpr u32 kVarSize = 0x00100000;
 
-  Hle(Memory& mem, Dispatch& dispatch) : mem_(mem), dispatch_(dispatch), vars_(kVarBase, kVarSize) {}
+  Hle(Memory& mem, Dispatch& dispatch) : mem_(mem), dispatch_(dispatch), vars_(kVarBase, kVarSize), entry_table_(kEntrySize / 4) {}
 
   // Registers a function under its public name (the NID is computed). Replaces an earlier registration of the same NID.
   void add(const char* library, const char* name, PPCFunc* fn);
@@ -99,7 +99,11 @@ class Hle {
   ea_t resolve_function(const std::string& library, u32 nid);
   ea_t resolve_variable(const std::string& library, u32 nid);
 
-  HleEntry* by_entry(ea_t entry_ea);
+  // Lock free: called on every library call.
+  HleEntry* by_entry(ea_t entry_ea) const {
+    const u32 i = (entry_ea - kEntryBase) >> 2;
+    return i < entry_table_.size() ? entry_table_[i].load(std::memory_order_acquire) : nullptr;
+  }
   HleEntry* by_nid(u32 nid);
   std::string name_of(u32 nid) const;
   void load_names(const std::string& path);  // one function name per line (config/nids.txt); adds names for log output
@@ -115,9 +119,9 @@ class Hle {
   Dispatch& dispatch_;
   mutable std::mutex m_;
   std::unordered_map<u32, std::unique_ptr<HleEntry>> by_nid_;
-  std::unordered_map<ea_t, HleEntry*> by_entry_;
   std::unordered_map<u32, std::string> names_;
   RangeAllocator vars_;
+  std::vector<std::atomic<HleEntry*>> entry_table_;
   u32 next_desc_ = 0;
   u32 next_entry_ = 0;
   std::vector<HleEntry*> unresolved_;

@@ -43,7 +43,7 @@ HleEntry* Hle::make_entry(const std::string& library, u32 nid) {
   mem_.w32(e->desc_ea, e->entry_ea);
   mem_.w32(e->desc_ea + 4, 0);
   HleEntry* p = e.get();
-  by_entry_[p->entry_ea] = p;
+  entry_table_[(p->entry_ea - kEntryBase) >> 2].store(p, std::memory_order_release);
   by_nid_[nid] = std::move(e);
   return p;
 }
@@ -137,12 +137,6 @@ ea_t Hle::resolve_variable(const std::string& library, u32 nid) {
   unresolved_.push_back(e);
   log(LogLevel::Warn, "import of unknown variable %s NID 0x%08x %s: zero filled block at 0x%08x", library.c_str(), nid, e->name.c_str(), ea);
   return ea;
-}
-
-HleEntry* Hle::by_entry(ea_t entry_ea) {
-  std::lock_guard<std::mutex> lk(m_);
-  auto it = by_entry_.find(entry_ea);
-  return it == by_entry_.end() ? nullptr : it->second;
 }
 
 HleEntry* Hle::by_nid(u32 nid) {

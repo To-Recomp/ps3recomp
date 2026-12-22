@@ -1,4 +1,5 @@
 // SPU instruction interpreter. Registers are 16 byte arrays in architectural (big-endian) order, see include/ps3rt/spu.hpp.
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 
@@ -97,7 +98,14 @@ StopReason Spu::run(u64 max_insns) {
 
   for (;;) {
     if (max_insns && n >= max_insns) break;
-    if ((n & 0xFF) == 0 && stop_req_.load(std::memory_order_relaxed)) { result = StopReason::Terminated; break; }
+    if ((n & 0xFF) == 0) {
+      if (stop_req_.load(std::memory_order_relaxed)) { result = StopReason::Terminated; break; }
+      if (pause_req_.load(std::memory_order_relaxed)) {
+        std::unique_lock<std::mutex> lk(m_);
+        while (pause_req_.load() && !stop_req_.load()) cv_.wait_for(lk, std::chrono::milliseconds(1));
+        if (stop_req_.load()) { result = StopReason::Terminated; break; }
+      }
+    }
     const u32 w = [&] { u32 v; std::memcpy(&v, LS + PC, 4); return be32(v); }();
     const Op op = tab[w >> 21];
     const unsigned rt = w & 127, ra = (w >> 7) & 127, rb = (w >> 14) & 127, rc = w & 127, rt4 = (w >> 21) & 127;

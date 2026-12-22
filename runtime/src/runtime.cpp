@@ -15,6 +15,7 @@
 
 #include "internal.hpp"
 #include "libs.hpp"
+#include "spu_rt.hpp"
 
 namespace ps3rt {
 
@@ -96,6 +97,7 @@ Runtime::Runtime(const Config& c) : cfg(c), kernel(mem), hle(mem, dispatch), gpu
 }
 
 Runtime::~Runtime() {
+  shutdown_spu();
   if (gpu) gpu->shutdown();
   if (g_runtime == this) g_runtime = nullptr;
 }
@@ -143,6 +145,7 @@ bool Runtime::init(std::string& err) {
   register_syscalls_process(*this);
   register_syscalls_sync(*this);
   register_syscalls_fs(*this);
+  register_syscalls_spu(*this);
   if (!cfg.nids_file.empty()) hle.load_names(cfg.nids_file);
   libs->game_init(*this);
   return true;
@@ -372,6 +375,7 @@ std::string Runtime::report(size_t top) {
 
 void Runtime::exit_process(int status) {
   kernel.request_shutdown();
+  shutdown_spu();
   if (exit_handler_) {
     exit_handler_(status);
     throw ThreadExit{static_cast<u64>(status)};

@@ -73,6 +73,8 @@ void Spu::reset() {
   srr0_ = 0;
   dec_start_ = 0;
   dec_tb0_ = timebase_now();
+  dec_armed_ = false;
+  dec_expired_seen_ = false;
   mfc_lsa_ = mfc_eah_ = mfc_eal_ = mfc_size_ = mfc_tag_ = 0;
   tag_mask_ = 0;
   tag_stat_valid_ = false;
@@ -103,9 +105,22 @@ void Spu::fault(const std::string& msg) {
 
 // ---- PPU side ----
 
-bool Spu::push_in_mbox(u32 v) {
+void Spu::set_paused(bool p) {
+  pause_req_.store(p);
+  if (!p) {
+    std::lock_guard<std::mutex> lk(m_);
+    cv_.notify_all();
+  }
+}
+
+bool Spu::push_in_mbox(u32 v, bool overwrite) {
   std::lock_guard<std::mutex> lk(m_);
-  if (in_cnt_ >= 4) return false;
+  if (in_cnt_ >= 4) {
+    if (!overwrite) return false;
+    in_mbox_[3] = v;
+    cv_.notify_all();
+    return true;
+  }
   in_mbox_[in_cnt_++] = v;
   cv_.notify_all();
   return true;
@@ -193,8 +208,10 @@ u32 Spu::event_status_locked() {
   if (snr_valid_[0]) s |= SPU_SIGNAL_NOTIFY_1_AVAILABLE_EVENT;
   if (snr_valid_[1]) s |= SPU_SIGNAL_NOTIFY_2_AVAILABLE_EVENT;
   s |= MFC_COMMAND_QUEUE_AVAILABLE_EVENT;
-  if (dec_expired_seen_ || (timebase_now() - dec_tb0_) > dec_start_) {
-    if (ev_mask_ & SPU_DECREMENTER_EVENT || true) s |= SPU_DECREMENTER_EVENT;
+  if (dec_armed_ && !dec_expired_seen_ && (timebase_now() - dec_tb0_) > dec_start_) {
+    dec_expired_seen_ = true;  // the counter passed zero
+    ev_latched_ |= SPU_DECREMENTER_EVENT;
+    s |= SPU_DECREMENTER_EVENT;
   }
   if (res_valid_ && res_ptr_) {
     for (int i = 0; i < 32; i++) {
@@ -319,8 +336,8 @@ bool Spu::wrch(u32 ch, u32 v) {
   std::unique_lock<std::mutex> lk(m_);
   switch (ch) {
     case SPU_WrEventMask: ev_mask_ = v; return true;
-    case SPU_WrEventAck: ev_latched_ &= ~v; if (v & MFC_LLR_LOST_EVENT) res_valid_ = false; if (v & SPU_DECREMENTER_EVENT) { dec_expired_seen_ = false; dec_start_ = 0xFFFFFFFFu; dec_tb0_ = timebase_now(); } return true;
-    case SPU_WrDec: dec_start_ = v; dec_tb0_ = timebase_now(); dec_expired_seen_ = false; return true;
+    case SPU_WrEventAck: ev_latched_ &= ~v; if (v & MFC_LLR_LOST_EVENT) res_valid_ = false; return true;
+    case SPU_WrDec: dec_start_ = v; dec_tb0_ = timebase_now(); dec_expired_seen_ = false; dec_armed_ = true; return true;
     case SPU_WrSRR0: srr0_ = v; return true;
     case MFC_WrTagMask: tag_mask_ = v; return true;
     case MFC_WrTagUpdate:
@@ -449,16 +466,18 @@ bool Spu::mfc_list(u32 opcode, u32 list_ls, u32 list_size, u32 lsa, u32 eah, u32
     offset += 8;
     if (sz) {
       const u64 ea = (static_cast<u64>(eah) << 32) | ea_lo;
-      if (!dma_size_ok(sz, lsa & kLsMask, ea)) {
+      u32 l = lsa & kLsMask;
+      if (sz < 16) l = (l & ~0xFu) | (ea_lo & 0xF);  // small elements: the quadword offset comes from the effective address
+      if (!dma_size_ok(sz, l, ea)) {
         char buf[112];
-        std::snprintf(buf, sizeof buf, "DMA list element alignment error: lsa 0x%x ea 0x%llx size 0x%x", lsa, static_cast<unsigned long long>(ea), sz);
+        std::snprintf(buf, sizeof buf, "DMA list element alignment error: lsa 0x%x ea 0x%llx size 0x%x", l, static_cast<unsigned long long>(ea), sz);
         fault(buf);
         return false;
       }
-      if (!dma_copy(put, lsa & kLsMask, ea, sz)) return false;
+      if (!dma_copy(put, l, ea, sz)) return false;
       lsa += (sz + 15) & ~15u;
     }
-    if (stall && offset < list_size + 0) {
+    if (stall && offset < list_size) {
       std::lock_guard<std::mutex> lk(m_);
       ListState& ls = lists_[tag];
       ls.active = true;

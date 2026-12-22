@@ -10,6 +10,10 @@ if(UNIX AND NOT APPLE)
 endif()
 ps3_warnings(ps3rt_runtime)
 
+# SPU emulation (interpreter, MFC, lv2 thread groups) and the SPURS HLE that sits on it.
+add_subdirectory(spu)
+target_link_libraries(ps3rt_runtime PUBLIC ps3rt_spu)
+
 # Unit tests: one executable per tests/test_*.cpp.
 if(NOT DEFINED BUILD_TESTING OR BUILD_TESTING)
   file(GLOB PS3RT_TESTS CONFIGURE_DEPENDS tests/test_*.cpp)

@@ -111,6 +111,12 @@ save data layout and round trip, cellGcm command buffer and flips with the bring
 **Not verified** (no game window, no real program yet): SDL front end behaviour (compiled, not run with a display), the exact layout of the structures
 for libraries not exercised by a test (they follow the public SDK headers), behaviour against the real game binaries.
 
+## SPU and SPURS (`runtime/spu/`, library `ps3rt_spu`)
+
+An SPU interpreter (full ISA, channels, MFC with DMA lists and atomics), the lv2 SPU thread group layer (`sys_spu_*`) and a SPURS implementation: the cellSpurs library is HLE'd on guest memory and
+the game's own SPU task images run on the interpreter under a host implementation of the SPURS kernel and taskset policy module. Findings, design and open issues (job queues and `CellSpursQueue`
+contents are not modelled and stop with a message) are in `docs/SPU.md`. Tests: `spu_test_isa`, `spu_test_mfc`, `spu_test_system`, `spu_test_spurs` (`ctest -R spu_test`).
+
 ## RSX (`runtime/rsx/`, library `ps3rt_rsx`)
 
 `RsxGpu` implements the `Gpu` interface: a GPU thread consumes the FIFO in guest memory (`put`/`get` in the control register, old/new jumps, call/return,

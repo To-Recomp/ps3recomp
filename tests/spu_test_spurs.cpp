@@ -1,0 +1,395 @@
+// SPURS kernel / taskset policy module on the interpreter: tasks (start, exit, wait for signal with context save, yield), shutdown and join,
+// taskset operations and their error codes, SPU thread events. The tasks are hand assembled SPU programs that talk to the policy module the way the
+// SDK task library does (syscall address kept in the LS context at 0x27C4, saved callee registers r80..r127).
+#include <atomic>
+#include <chrono>
+#include <thread>
+
+#include "ps3rt/spurs.hpp"
+#include "spu_asm.hpp"
+
+using namespace st;
+namespace s = sa;
+
+namespace {
+
+struct P {
+  std::vector<u32> w;
+  void e(u32 x) { w.push_back(x); }
+  u32 here() const { return static_cast<u32>(w.size()) * 4; }
+  void li(u32 reg, u32 v) { e(s::ilhu(reg, static_cast<s32>(v >> 16))); e(s::iohl(reg, static_cast<s32>(v & 0xFFFF))); }
+  void ch(u32 channel, u32 v) { li(30, v); e(s::wrch(channel, 30)); }
+  // DMA between LS `lsa` and the ea in register `ea_reg` (word 0)
+  void dma(u32 lsa, u32 ea_reg, u32 size, u32 cmd) {
+    ch(MFC_LSA, lsa); ch(MFC_EAH, 0); e(s::wrch(MFC_EAL, ea_reg)); ch(MFC_Size, size); ch(MFC_TagID, 0); ch(MFC_Cmd, cmd);
+    ch(MFC_WrTagMask, 1); ch(MFC_WrTagUpdate, 2); e(s::rdch(31, MFC_RdTagStat));
+  }
+  // task syscall through the address the policy module keeps in its LS context (0x27C4): result in r3
+  void syscall(u32 num) {
+    e(s::lqa(7, 0x27C0));
+    e(s::rotqbyi(7, 7, 4));
+    e(s::il(3, static_cast<s32>(num)));
+    e(s::bisl(0, 7));
+  }
+  void set_sp() { e(s::ila(1, 0x3FFF0)); }
+};
+
+constexpr u32 kSpurs = 0x10000, kTaskset = 0x20000, kCtxBase = 0x80000;
+constexpr u32 kEntry = 0x3010;  // the first 16 bytes of a task image are its GUID
+
+struct Env {
+  std::vector<u8> ram = std::vector<u8>(1 << 22, 0);
+  std::vector<std::string> fatals;
+  std::mutex m;
+  struct Ev { u32 q; u64 src, d1, d2, d3; };
+  std::vector<Ev> events;
+  SpursHost host;
+  std::unique_ptr<SpursKernel> k;
+  Env(u32 spus) {
+    host.mem = ram.data();
+    host.mem_size = ram.size();
+    host.fatal = [this](const std::string& s) { std::lock_guard<std::mutex> lk(m); fatals.push_back(s); };
+    host.send_event = [this](u32 q, u64 src, u64 d1, u64 d2, u64 d3) -> s32 { std::lock_guard<std::mutex> lk(m); events.push_back({q, src, d1, d2, d3}); return 0; };
+    k.reset(new SpursKernel(host, kSpurs, spus, false, 0x330000));
+  }
+  ~Env() { k.reset(); }
+  u32 get32(u32 ea) { u32 v; std::memcpy(&v, ram.data() + ea, 4); return be32(v); }
+  void put32(u32 ea, u32 v) { v = be32(v); std::memcpy(ram.data() + ea, &v, 4); }
+  // places a task image (16 byte guid + code, at LS 0x3000) in guest memory
+  u32 image(const P& p, u32 at, std::vector<Seg> extra = {}) {
+    std::vector<u32> words = {0x11112222, 0x33334444, 0x55556666, 0x77778888};
+    words.insert(words.end(), p.w.begin(), p.w.end());
+    std::vector<Seg> segs = {{1, 0x3000, static_cast<u32>(words.size() * 4), words_to_bytes(words)}};
+    for (auto& x : extra) segs.push_back(x);
+    const std::vector<u8> elf = make_elf(kEntry, segs);
+    std::memcpy(ram.data() + at, elf.data(), elf.size());
+    return at;
+  }
+  bool wait_for(const std::function<bool()>& pred, int ms = 5000) {
+    for (int i = 0; i < ms; i++) {
+      if (pred()) return true;
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return pred();
+  }
+  bool bit(u32 set_off, u32 t) { return (get32(kTaskset + set_off + 4 * (t >> 5)) & (0x80000000u >> (t & 31))) != 0; }
+  u32 workload(u8 prio = 1) {
+    CHECK_EQ(k->ops().init_taskset(kSpurs, kTaskset, 0xABCDEF, 6400, 0), 0);
+    u8 pr[8];
+    for (auto& x : pr) x = prio;
+    u32 wid = 99;
+    CHECK_EQ(k->add_taskset_workload(kTaskset, pr, 1, 8, "test", &wid), 0);
+    return wid;
+  }
+};
+
+// result = taskset args (low word) + 1 written to the ea given as task argument word 0, then exit
+P exit_task() {
+  P p;
+  p.set_sp();
+  p.e(s::rotqbyi(5, 4, 12));
+  p.e(s::ai(5, 5, 1));
+  p.e(s::stqa(5, 0x4000));
+  p.dma(0x4000, 3, 16, MFC_PUT);
+  p.syscall(0);
+  return p;
+}
+
+void test_start_exit_join() {
+  Env env(2);
+  const u32 wid = env.workload();
+  CHECK_EQ(wid, 0u);
+  CHECK_EQ(env.get32(kTaskset + tsoff::wid), 0u);
+  CHECK_EQ(env.ram[kSpurs + spoff::wklState1], SPURS_WKL_STATE_RUNNABLE);
+  CHECK_EQ(env.get32(kSpurs + spoff::wklEnabled), 0x80000000u);
+  const u32 elf = env.image(exit_task(), 0x40000);
+  const u32 arg[4] = {0x60000, 0, 0, 0};
+  u32 id = 99;
+  CHECK_EQ(env.k->ops().create_task(kTaskset, &id, elf, 0, 0, nullptr, arg), 0);
+  CHECK_EQ(id, 0u);
+  CHECK(env.bit(tsoff::enabled, 0));
+  CHECK(!env.bit(tsoff::pending_ready, 1));
+  CHECK_EQ(env.k->ops().task_start(kTaskset, id), 0);
+  env.k->wake();
+  CHECK(env.wait_for([&] { return env.get32(0x60000) != 0; }));
+  CHECK_EQ(env.get32(0x60000), 0xABCDF0u);       // args + 1: r4 = {spurs ea, taskset args} reached the task
+  CHECK(env.wait_for([&] { return !env.bit(tsoff::enabled, 0); }));
+  CHECK(!env.bit(tsoff::running, 0));
+  CHECK_EQ(env.get32(env.ram.size() > 0 ? kTaskset + tsoff::enabled : 0), 0u);
+  // join needs a shutdown request first
+  CHECK_EQ(static_cast<u32>(env.k->wait_workload_shutdown(wid)), static_cast<u32>(CELL_SPURS_POLICY_MODULE_ERROR_STAT));
+  CHECK_EQ(env.k->shutdown_workload(wid), 0);
+  CHECK_EQ(env.ram[kSpurs + spoff::wklState1], SPURS_WKL_STATE_SHUTTING_DOWN);
+  CHECK_EQ(static_cast<u32>(env.k->shutdown_workload(wid)), static_cast<u32>(CELL_SPURS_POLICY_MODULE_ERROR_STAT));
+  CHECK_EQ(env.k->wait_workload_shutdown(wid), 0);
+  CHECK_EQ(env.ram[kSpurs + spoff::wklState1], SPURS_WKL_STATE_NON_EXISTENT);
+  CHECK_EQ(env.get32(kSpurs + spoff::wklEnabled), 0u);
+  CHECK_EQ(env.k->finalize(), 0);
+  CHECK(env.fatals.empty());
+  for (auto& f : env.fatals) std::fprintf(stderr, "fatal: %s\n", f.c_str());
+}
+
+// The task blocks in WAIT_SIGNAL: its context (registers r80.. and the LS blocks of its pattern) goes to the context save area; after the PPU
+// signals it, it continues with the same registers and memory and exits.
+void test_wait_signal_context() {
+  Env env(1);
+  const u32 wid = env.workload();
+  (void)wid;
+  P p;
+  p.set_sp();
+  p.e(s::ori(80, 3, 0));          // r80 = argument (ea of the result), callee saved across the syscall
+  p.e(s::rotqbyi(80, 80, 0));
+  p.li(10, 0x1234ABCD);
+  p.e(s::stqa(10, 0x4000));       // data in block 8 (0x4000 >> 11), covered by the LS pattern
+  p.li(11, 1);
+  p.e(s::stqa(11, 0x4010));       // marker: "reached the wait"
+  p.dma(0x4010, 80, 16, MFC_PUT);
+  p.syscall(2);                   // wait for a signal
+  p.e(s::ori(12, 3, 0));          // r3 = syscall result, r12 keeps it
+  p.e(s::lqa(10, 0x4000));        // restored from the context save area
+  p.e(s::a(10, 10, 12));          // + result (0)
+  p.e(s::stqa(10, 0x4020));
+  p.ch(MFC_LSA, 0x4020); p.ch(MFC_EAH, 0); p.e(s::ai(81, 80, 0x10)); p.e(s::wrch(MFC_EAL, 81)); p.ch(MFC_Size, 16); p.ch(MFC_TagID, 0); p.ch(MFC_Cmd, MFC_PUT);
+  p.ch(MFC_WrTagMask, 1); p.ch(MFC_WrTagUpdate, 2); p.e(s::rdch(31, MFC_RdTagStat));
+  p.syscall(0);
+  const u32 elf = env.image(p, 0x40000, {{1, 0x4000, 0x100, std::vector<u8>(16, 0), 6}});
+  const u32 pattern[4] = {0x00800000, 0, 0, 0x00000001};   // blocks 8 and 127
+  const u32 size = task_context_save_size(pattern);
+  CHECK_EQ(size, 0x400u + 2 * 0x800);
+  const u32 arg[4] = {0x60000, 0, 0, 0};
+  u32 id = 99;
+  CHECK_EQ(env.k->ops().create_task(kTaskset, &id, elf, kCtxBase, size, pattern, arg), 0);
+  CHECK_EQ(env.k->ops().task_start(kTaskset, id), 0);
+  env.k->wake();
+  CHECK(env.wait_for([&] { return env.get32(0x60000) == 1; }));
+  CHECK(env.wait_for([&] { return env.bit(tsoff::waiting, id); }));
+  CHECK(!env.bit(tsoff::running, id));
+  // the context storage holds the LS block with the data and the saved registers
+  CHECK_EQ(env.get32(kCtxBase + 0x400 + ((8 - 6) << 11)), 0x1234ABCDu);
+  bool wake = false;
+  CHECK_EQ(env.k->ops().send_signal(kTaskset, id, &wake), 0);
+  CHECK(wake);                       // the task was waiting
+  env.k->wake();
+  CHECK(env.wait_for([&] { return env.get32(0x60010) != 0; }));
+  CHECK_EQ(env.get32(0x60010), 0x1234ABCDu);
+  CHECK(env.wait_for([&] { return !env.bit(tsoff::enabled, id); }));
+  CHECK(env.fatals.empty());
+  for (auto& f : env.fatals) std::fprintf(stderr, "fatal: %s\n", f.c_str());
+  // a signal to a task that is not waiting only sets the bit
+  CHECK_EQ(static_cast<u32>(env.k->ops().send_signal(kTaskset, id, &wake)), static_cast<u32>(CELL_SPURS_TASK_ERROR_SRCH));  // not enabled any more
+}
+
+// Two tasks on one SPU: X yields in a loop until Y (created later) has run; the yield switches because Y is ready.
+void test_yield() {
+  Env env(1);
+  env.workload();
+  // X: marker, then loop { yield; read flag } -> write "X saw it"
+  P x;
+  x.set_sp();
+  x.e(s::ori(80, 3, 0));
+  x.li(11, 1);
+  x.e(s::stqa(11, 0x4000));
+  x.dma(0x4000, 80, 16, MFC_PUT);                 // "X started" at the result area
+  x.li(81, 0x60010);                              // flag set by Y
+  const u32 loop = x.here();
+  x.syscall(1);                                   // yield
+  x.dma(0x4010, 81, 16, MFC_GET);
+  x.e(s::lqa(12, 0x4010));
+  x.e(s::brz(12, -static_cast<s32>((x.here() - loop) / 4)));      // not set: loop (the offset is relative to the brz itself)
+  x.li(13, 0x77);
+  x.e(s::stqa(13, 0x4020));
+  x.li(82, 0x60020);
+  x.dma(0x4020, 82, 16, MFC_PUT);
+  x.syscall(0);
+  P y;
+  y.set_sp();
+  y.li(11, 1);
+  y.e(s::stqa(11, 0x4000));
+  y.li(80, 0x60010);
+  y.dma(0x4000, 80, 16, MFC_PUT);
+  y.syscall(0);
+  const u32 pattern[4] = {0x00800000, 0, 0, 0x00000001};
+  const u32 size = task_context_save_size(pattern);
+  const u32 ex = env.image(x, 0x40000, {{1, 0x4000, 0x100, std::vector<u8>(16, 0), 6}});
+  const u32 ey = env.image(y, 0x44000, {{1, 0x4000, 0x100, std::vector<u8>(16, 0), 6}});
+  const u32 ax[4] = {0x60000, 0, 0, 0};
+  const u32 ay[4] = {0, 0, 0, 0};
+  u32 idx = 99, idy = 99;
+  CHECK_EQ(env.k->ops().create_task(kTaskset, &idx, ex, kCtxBase, size, pattern, ax), 0);
+  CHECK_EQ(env.k->ops().task_start(kTaskset, idx), 0);
+  env.k->wake();
+  CHECK(env.wait_for([&] { return env.get32(0x60000) == 1; }));
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));   // X keeps polling: no other task is ready, the yield does not switch
+  CHECK(env.bit(tsoff::running, idx));
+  CHECK_EQ(env.k->ops().create_task(kTaskset, &idy, ey, 0, 0, nullptr, ay), 0);
+  CHECK_EQ(env.k->ops().task_start(kTaskset, idy), 0);
+  env.k->wake();
+  CHECK(env.wait_for([&] { return env.get32(0x60020) == 0x77; }));
+  CHECK_EQ(env.get32(0x60010), 1u);
+  CHECK(env.wait_for([&] { return !env.bit(tsoff::enabled, idx) && !env.bit(tsoff::enabled, idy); }));
+  for (auto& f : env.fatals) std::fprintf(stderr, "fatal: %s\n", f.c_str());
+  CHECK(env.fatals.empty());
+}
+
+void test_two_spus_two_tasksets_priorities() {
+  Env env(2);
+  const u32 w0 = env.workload();
+  // second taskset in the same SPURS
+  const u32 ts2 = 0x30000;
+  CHECK_EQ(env.k->ops().init_taskset(kSpurs, ts2, 5, 6400, 0), 0);
+  u8 pr[8];
+  for (auto& x : pr) x = 3;
+  u32 w1 = 99;
+  CHECK_EQ(env.k->add_taskset_workload(ts2, pr, 1, 1, "second", &w1), 0);
+  CHECK_EQ(w0, 0u);
+  CHECK_EQ(w1, 1u);
+  CHECK_EQ(env.get32(kSpurs + spoff::wklEnabled), 0xC0000000u);
+  CHECK_EQ(env.k->workload_taskset(1), ts2);
+  const u32 elf = env.image(exit_task(), 0x40000);
+  const u32 a0[4] = {0x60000, 0, 0, 0}, a1[4] = {0x60010, 0, 0, 0};
+  u32 i0, i1;
+  CHECK_EQ(env.k->ops().create_task(kTaskset, &i0, elf, 0, 0, nullptr, a0), 0);
+  CHECK_EQ(env.k->ops().create_task(ts2, &i1, elf, 0, 0, nullptr, a1), 0);
+  env.k->ops().task_start(kTaskset, i0);
+  env.k->ops().task_start(ts2, i1);
+  env.k->wake();
+  CHECK(env.wait_for([&] { return env.get32(0x60000) != 0 && env.get32(0x60010) != 0; }));
+  CHECK_EQ(env.get32(0x60000), 0xABCDF0u);
+  CHECK_EQ(env.get32(0x60010), 6u);
+  u8 newp[8] = {1, 1, 1, 1, 1, 1, 1, 16};
+  CHECK_EQ(static_cast<u32>(env.k->set_priorities(0, newp)), static_cast<u32>(CELL_SPURS_CORE_ERROR_INVAL));
+  CHECK_EQ(static_cast<u32>(env.k->set_priorities(9, newp)), static_cast<u32>(CELL_SPURS_CORE_ERROR_SRCH));
+  newp[7] = 15;
+  CHECK_EQ(env.k->set_priorities(0, newp), 0);
+  CHECK(env.fatals.empty());
+}
+
+void test_errors() {
+  Env env(1);
+  TasksetOps& o = env.k->ops();
+  CHECK_EQ(static_cast<u32>(o.init_taskset(0, kTaskset, 0, 6400, 0)), static_cast<u32>(CELL_SPURS_TASK_ERROR_NULL_POINTER));
+  CHECK_EQ(static_cast<u32>(o.init_taskset(kSpurs + 8, kTaskset, 0, 6400, 0)), static_cast<u32>(CELL_SPURS_TASK_ERROR_ALIGN));
+  CHECK_EQ(static_cast<u32>(o.init_taskset(kSpurs, kTaskset + 64, 0, 6400, 0)), static_cast<u32>(CELL_SPURS_TASK_ERROR_ALIGN));
+  CHECK_EQ(static_cast<u32>(o.init_taskset(kSpurs, kTaskset, 0, 100, 0)), static_cast<u32>(CELL_SPURS_TASK_ERROR_INVAL));
+  env.workload();
+  u32 id;
+  const u32 pat_bad[4] = {0x04000000, 0, 0, 0};   // block 5: SPURS management area
+  const u32 pat_many[4] = {0x00FF0000, 0, 0, 0};  // 8 blocks
+  CHECK_EQ(static_cast<u32>(o.create_task(0, &id, 0x40000, 0, 0, nullptr, nullptr)), static_cast<u32>(CELL_SPURS_TASK_ERROR_NULL_POINTER));
+  CHECK_EQ(static_cast<u32>(o.create_task(kTaskset, &id, 0, 0, 0, nullptr, nullptr)), static_cast<u32>(CELL_SPURS_TASK_ERROR_NULL_POINTER));
+  CHECK_EQ(static_cast<u32>(o.create_task(kTaskset, &id, 0x40008, 0, 0, nullptr, nullptr)), static_cast<u32>(CELL_SPURS_TASK_ERROR_ALIGN));
+  CHECK_EQ(static_cast<u32>(o.create_task(kTaskset, &id, 0x40000, 0x80040, 0x1000, nullptr, nullptr)), static_cast<u32>(CELL_SPURS_TASK_ERROR_ALIGN));   // context needs 128 byte alignment
+  CHECK_EQ(static_cast<u32>(o.create_task(kTaskset, &id, 0x40000, 0x80000, 0x200, nullptr, nullptr)), static_cast<u32>(CELL_SPURS_TASK_ERROR_INVAL));    // context smaller than 1 KiB
+  CHECK_EQ(static_cast<u32>(o.create_task(kTaskset, &id, 0x40000, 0x80000, 0x1400, pat_bad, nullptr)), static_cast<u32>(CELL_SPURS_TASK_ERROR_INVAL));
+  CHECK_EQ(static_cast<u32>(o.create_task(kTaskset, &id, 0x40000, 0x80000, 0x1400, pat_many, nullptr)), static_cast<u32>(CELL_SPURS_TASK_ERROR_INVAL));
+  // no context: a pattern is irrelevant
+  CHECK_EQ(o.create_task(kTaskset, &id, 0x40000, 0, 0, nullptr, nullptr), 0);
+  CHECK_EQ(id, 0u);
+  for (u32 i = 1; i < 128; i++) CHECK_EQ(o.create_task(kTaskset, &id, 0x40000, 0, 0, nullptr, nullptr), 0);
+  CHECK_EQ(static_cast<u32>(o.create_task(kTaskset, &id, 0x40000, 0, 0, nullptr, nullptr)), static_cast<u32>(CELL_SPURS_TASK_ERROR_AGAIN));
+  CHECK_EQ(env.get32(kTaskset + tsoff::enabled + 12), 0xFFFFFFFFu);
+  CHECK_EQ(static_cast<u32>(o.task_start(kTaskset, 128)), static_cast<u32>(CELL_SPURS_TASK_ERROR_INVAL));
+  bool wake;
+  CHECK_EQ(static_cast<u32>(o.send_signal(0, 1, &wake)), static_cast<u32>(CELL_SPURS_TASK_ERROR_NULL_POINTER));
+  CHECK_EQ(static_cast<u32>(o.send_signal(kTaskset + 64, 1, &wake)), static_cast<u32>(CELL_SPURS_TASK_ERROR_ALIGN));
+  CHECK_EQ(static_cast<u32>(o.send_signal(kTaskset, 128, &wake)), static_cast<u32>(CELL_SPURS_TASK_ERROR_INVAL));
+  CHECK_EQ(o.send_signal(kTaskset, 5, &wake), 0);            // enabled but not waiting: sets the bit only
+  CHECK(!wake);
+  CHECK(env.bit(tsoff::signalled, 5));
+  u8 pr[8] = {1, 1, 1, 1, 1, 1, 1, 1};
+  u32 wid;
+  CHECK_EQ(static_cast<u32>(env.k->add_taskset_workload(kTaskset, pr, 0, 8, "x", &wid)), static_cast<u32>(CELL_SPURS_POLICY_MODULE_ERROR_INVAL));
+  pr[3] = 16;
+  CHECK_EQ(static_cast<u32>(env.k->add_taskset_workload(kTaskset, pr, 1, 8, "x", &wid)), static_cast<u32>(CELL_SPURS_POLICY_MODULE_ERROR_INVAL));
+  CHECK_EQ(static_cast<u32>(env.k->shutdown_workload(5)), static_cast<u32>(CELL_SPURS_POLICY_MODULE_ERROR_SRCH));
+  CHECK_EQ(static_cast<u32>(env.k->wait_workload_shutdown(16)), static_cast<u32>(CELL_SPURS_POLICY_MODULE_ERROR_INVAL));
+  CHECK_EQ(static_cast<u32>(env.k->finalize()), static_cast<u32>(CELL_SPURS_CORE_ERROR_BUSY));   // a workload still exists
+  // event queue ports: static ports below 16, dynamic from 16
+  u8 port = 0;
+  CHECK_EQ(env.k->attach_event_queue(0x8D000001, &port, true), 0);
+  CHECK_EQ(port, 16);
+  CHECK_EQ(env.k->attach_event_queue(0x8D000002, &port, false), 0);
+  CHECK_EQ(port, 0);
+  CHECK_EQ(env.k->detach_event_queue(16), 0);
+  CHECK_EQ(static_cast<u32>(env.k->detach_event_queue(16)), static_cast<u32>(CELL_SPURS_CORE_ERROR_SRCH));
+  CHECK_EQ(env.k->attach_event_queue(0x8D000003, &port, true), 0);
+  CHECK_EQ(port, 16);
+}
+
+// A task sends an event through the outbound interrupt mailbox (what spu_printf and the event flags do) to the queue attached to a port.
+void test_task_send_event() {
+  Env env(1);
+  env.workload();
+  u8 port = 0;
+  CHECK_EQ(env.k->attach_event_queue(0x8D000007, &port, true), 0);
+  P p;
+  p.set_sp();
+  p.e(s::ori(80, 3, 0));
+  p.li(20, 0x99);
+  p.e(s::wrch(SPU_WrOutMbox, 20));
+  p.li(21, (static_cast<u32>(port) << 24) | 0x123456);
+  p.e(s::wrch(SPU_WrOutIntrMbox, 21));
+  p.e(s::rdch(22, SPU_RdInMbox));
+  p.e(s::stqa(22, 0x4000));
+  p.dma(0x4000, 80, 16, MFC_PUT);
+  p.syscall(0);
+  const u32 elf = env.image(p, 0x40000);
+  const u32 arg[4] = {0x60000, 0, 0, 0};
+  u32 id;
+  CHECK_EQ(env.k->ops().create_task(kTaskset, &id, elf, 0, 0, nullptr, arg), 0);
+  env.k->ops().task_start(kTaskset, id);
+  env.k->wake();
+  CHECK(env.wait_for([&] { return !env.bit(tsoff::enabled, id) && env.get32(kTaskset + tsoff::enabled) == 0; }));
+  std::lock_guard<std::mutex> lk(env.m);
+  CHECK_EQ(env.events.size(), 1u);
+  if (!env.events.empty()) {
+    CHECK_EQ(env.events[0].q, 0x8D000007u);
+    CHECK_EQ(env.events[0].src, static_cast<u64>(SYS_SPU_THREAD_EVENT_USER_KEY));
+    CHECK_EQ(env.events[0].d2, (static_cast<u64>(port) << 32) | 0x123456);
+    CHECK_EQ(env.events[0].d3, 0x99u);
+  }
+  CHECK_EQ(env.get32(0x60000), 0u);   // lv2 result CELL_OK
+  CHECK(env.fatals.empty());
+}
+
+void test_loud_failures() {
+  {  // a task that executes a stop the policy module does not know
+    Env env(1);
+    env.workload();
+    P p;
+    p.set_sp();
+    p.e(s::stop(0x1234));
+    const u32 elf = env.image(p, 0x40000);
+    u32 id;
+    CHECK_EQ(env.k->ops().create_task(kTaskset, &id, elf, 0, 0, nullptr, nullptr), 0);
+    env.k->ops().task_start(kTaskset, id);
+    env.k->wake();
+    CHECK(env.wait_for([&] { std::lock_guard<std::mutex> lk(env.m); return !env.fatals.empty(); }));
+    std::lock_guard<std::mutex> lk(env.m);
+    CHECK(!env.fatals.empty() && env.fatals[0].find("stop 0x1234") != std::string::npos);
+  }
+  {  // a task that is not an SPU ELF
+    Env env(1);
+    env.workload();
+    u32 id;
+    CHECK_EQ(env.k->ops().create_task(kTaskset, &id, 0x40000, 0, 0, nullptr, nullptr), 0);
+    env.k->ops().task_start(kTaskset, id);
+    env.k->wake();
+    CHECK(env.wait_for([&] { std::lock_guard<std::mutex> lk(env.m); return !env.fatals.empty(); }));
+    std::lock_guard<std::mutex> lk(env.m);
+    CHECK(!env.fatals.empty() && env.fatals[0].find("loading the ELF") != std::string::npos);
+  }
+}
+
+}  // namespace
+
+int main() {
+  test_start_exit_join();
+  test_wait_signal_context();
+  test_yield();
+  test_two_spus_two_tasksets_priorities();
+  test_errors();
+  test_task_send_event();
+  test_loud_failures();
+  return finish("spu_test_spurs");
+}

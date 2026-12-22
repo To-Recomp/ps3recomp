@@ -462,14 +462,14 @@ int main() {
     });
     bool thrown = false;
     try {
-      t.sc(x, "sys_spu_thread_group_create", 0, 0, 0, 0);  // SPU: not implemented
+      t.sc(x, "sys_raw_spu_set_int_mask", 0, 0, 0, 0);  // raw SPUs: not implemented
     } catch (const ThreadExit&) {
       thrown = true;
     }
     set_fatal_handler(nullptr);
     CHECK(thrown);
-    CHECK(msg.find("170") != std::string::npos);
-    CHECK(msg.find("sys_spu_thread_group_create") != std::string::npos);
+    CHECK(msg.find("151") != std::string::npos);
+    CHECK(msg.find("sys_raw_spu_set_int_mask") != std::string::npos);
   }
   return TEST_RESULT();
 }

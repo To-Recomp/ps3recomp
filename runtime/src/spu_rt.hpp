@@ -10,5 +10,9 @@ spu::SpuSystem& spu_system();
 // Stops every SPU thread (process exit, Runtime teardown). Safe to call when nothing was created.
 void shutdown_spu();
 void register_syscalls_spu(Runtime&);
+// cellSpurs / cellSpursJq / cellSpursEventFlag HLE on top of spu::SpursKernel (replaces the aborting entries of libs_sync.cpp).
+void register_lib_spurs(Runtime&);
+// Stops and joins every SPURS kernel (process exit).
+void shutdown_spurs();
 
 }  // namespace ps3rt

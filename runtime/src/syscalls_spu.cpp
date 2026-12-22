@@ -302,6 +302,7 @@ spu::SpuSystem& spu_system() {
 }
 
 void shutdown_spu() {
+  shutdown_spurs();
   std::unique_ptr<spu::SpuSystem> dead;
   {
     std::lock_guard<std::mutex> lk(g_spu_m);
@@ -310,7 +311,8 @@ void shutdown_spu() {
   dead.reset();
 }
 
-void register_syscalls_spu(Runtime&) {
+void register_syscalls_spu(Runtime& r) {
+  register_lib_spurs(r);
   SYSCALL(_sys_spu_image_import);
   SYSCALL(sys_spu_image_open);
   SYSCALL(_sys_spu_image_close);

@@ -12,35 +12,6 @@ namespace s = sa;
 
 namespace {
 
-// ---- ELF builder ----
-void be32w(std::vector<u8>& v, size_t at, u32 x) { for (int i = 0; i < 4; i++) v[at + i] = static_cast<u8>(x >> (24 - 8 * i)); }
-void be16w(std::vector<u8>& v, size_t at, u32 x) { v[at] = static_cast<u8>(x >> 8); v[at + 1] = static_cast<u8>(x); }
-
-struct Seg { u32 type, vaddr, memsz; std::vector<u8> data; };
-
-std::vector<u8> make_elf(u32 entry, const std::vector<Seg>& segs) {
-  std::vector<u8> v(0x34 + 0x20 * segs.size(), 0);
-  v[0] = 0x7F; v[1] = 'E'; v[2] = 'L'; v[3] = 'F'; v[4] = 1; v[5] = 2; v[6] = 1;
-  be16w(v, 16, 2); be16w(v, 18, 0x17); be32w(v, 20, 1); be32w(v, 24, entry); be32w(v, 28, 0x34); be16w(v, 40, 0x34); be16w(v, 42, 0x20);
-  be16w(v, 44, static_cast<u32>(segs.size()));
-  size_t at = 0x34;
-  for (const Seg& sg : segs) {
-    while (v.size() % 16) v.push_back(0);
-    const u32 off = static_cast<u32>(v.size());
-    v.insert(v.end(), sg.data.begin(), sg.data.end());
-    be32w(v, at, sg.type); be32w(v, at + 4, off); be32w(v, at + 8, sg.vaddr); be32w(v, at + 12, sg.vaddr);
-    be32w(v, at + 16, static_cast<u32>(sg.data.size())); be32w(v, at + 20, sg.memsz); be32w(v, at + 24, 5); be32w(v, at + 28, 0x80);
-    at += 0x20;
-  }
-  return v;
-}
-
-std::vector<u8> words_to_bytes(const std::vector<u32>& w) {
-  std::vector<u8> b;
-  for (u32 x : w) for (int i = 0; i < 4; i++) b.push_back(static_cast<u8>(x >> (24 - 8 * i)));
-  return b;
-}
-
 struct P {
   std::vector<u32> w;
   void e(u32 x) { w.push_back(x); }

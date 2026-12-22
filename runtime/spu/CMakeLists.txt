@@ -1,6 +1,6 @@
 # ps3rt_spu: SPU interpreter, MFC/channels and the lv2 thread group layer. Independent of the rest of the run-time (host services come in
 # through ps3rt::spu::SystemHost), so the tests link only this library.
-add_library(ps3rt_spu STATIC spu_tables.cpp spu_interp.cpp spu_channels.cpp spu_system.cpp spu_elf.cpp spu_disasm.cpp)
+add_library(ps3rt_spu STATIC spu_tables.cpp spu_interp.cpp spu_channels.cpp spu_system.cpp spu_elf.cpp spu_disasm.cpp spurs.cpp)
 target_include_directories(ps3rt_spu PUBLIC ${PROJECT_SOURCE_DIR}/include PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 find_package(Threads REQUIRED)
 target_link_libraries(ps3rt_spu PUBLIC Threads::Threads)

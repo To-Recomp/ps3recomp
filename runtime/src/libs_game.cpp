@@ -278,7 +278,9 @@ void write_param_sfo(const std::string& guest_dir, Memory& m, ea_t sys_param, co
   sfo.set_string("SAVEDATA_LIST_PARAM", m.read_cstr(sys_param + 1288, 8), 8);
   sfo.set_string("SAVEDATA_DIRECTORY", dir_name, 32);
   sfo.set_string("CATEGORY", "SD", 4);
-  sfo.set_string("TITLE_ID", RT().game_title_id(), 16);
+  sfo.set_string("ACCOUNT_ID", "0000000000000000", 16);
+  sfo.set_string("PARAMS", "", 1024);
+  sfo.set_string("PARAMS2", "", 12);
   fs::path hp;
   if (!RT().vfs.resolve(guest_dir + "/PARAM.SFO", hp)) return;
   const auto bytes = sfo.serialize();
@@ -344,11 +346,11 @@ u64 savedata_op(Args& a, SdOp op, ea_t set_list, ea_t set_buf, ea_t func_list, e
       call_guest(ctx, func_list, cb_result, list_get, list_set);
       log(LogLevel::Info, "cellSaveData: list stage prefix '%s', %zu directories, callback result %d, focus %u, fixed %u, newData 0x%08x", prefix.c_str(), dirs.size(),
           cb_code(), m.r32(list_set), m.r32(list_set + 8), m.r32(list_set + 16));
-      if (cb_code() != 0 && cb_code() != 1) return R(CELL_SAVEDATA_ERROR_CBRESULT);
-      // A load from an empty list with no way to create data reports CELL_SAVEDATA_ERROR_NODATA, even if the callback ended the dialog
-      // (OK_LAST): the title probes other games' saves this way (Chronicles looks for Abyss/Graces/... data to unlock costumes).
-      if (is_load && dirs.empty() && !m.r32(list_set + 16) && m.r32(list_set + 8) == 0) return R(CELL_SAVEDATA_ERROR_NODATA);
+      // Callback results as in RPCS3 savedata_op: OK_LAST (and, at the list stage only, OK_LAST_NOCONFIRM) ends the call with CELL_OK even
+      // when the list is empty (a game-launch probe); -1..-5 are CELL_SAVEDATA_CBRESULT_ERR_*; anything else is a parameter error.
+      if (cb_code() == 2) return R(CELL_OK);
       if (cb_code() == 1) return R(CELL_OK);  // the game finished at the list stage
+      if (cb_code() != 0) return R(cb_code() >= -5 && cb_code() < 0 ? CELL_SAVEDATA_ERROR_CBRESULT : CELL_SAVEDATA_ERROR_PARAM);
       const u32 focus_pos = m.r32(list_set), fixed_num = m.r32(list_set + 8);
       const ea_t focus_dir = m.r32(list_set + 4), fixed_list = m.r32(list_set + 12), new_data = m.r32(list_set + 16);
       auto exists = [&](const std::string& n) {
@@ -379,8 +381,8 @@ u64 savedata_op(Args& a, SdOp op, ea_t set_list, ea_t set_buf, ea_t func_list, e
       cb_reset();
       if (!func_list) return R(CELL_SAVEDATA_ERROR_PARAM);
       call_guest(ctx, func_list, cb_result, list_get, fixed_set);
-      if (cb_code() != 0 && cb_code() != 1) return R(CELL_SAVEDATA_ERROR_CBRESULT);
-      if (cb_code() == 1) return R(CELL_OK);
+      if (cb_code() == 1) return R(CELL_OK);  // OK_LAST_NOCONFIRM is not valid at the fixed stage
+      if (cb_code() != 0) return R(cb_code() >= -5 && cb_code() < 0 ? CELL_SAVEDATA_ERROR_CBRESULT : CELL_SAVEDATA_ERROR_PARAM);
       chosen = m.read_cstr(m.r32(fixed_set), 32);
       is_new = true;
       for (auto& d : dirs) if (d.name == chosen) is_new = false;
@@ -540,9 +542,24 @@ u64 cellSaveDataAutoSave2(Args& a) { return savedata_op(a, SdOp::AutoSave, 0, a.
 u64 cellSaveDataAutoLoad(Args& a) { return savedata_op(a, SdOp::AutoLoad, 0, a.ptr(3), 0, a.ptr(4), a.ptr(5), a.u32_(6), 0, a.mem.read_cstr(a.ptr(1), 32)); }
 u64 cellSaveDataAutoSave(Args& a) { return savedata_op(a, SdOp::AutoSave, 0, a.ptr(3), 0, a.ptr(4), a.ptr(5), a.u32_(6), 0, a.mem.read_cstr(a.ptr(1), 32)); }
 
+// RPCS3 select_and_delete: the system shows this title's saves (directories starting with the title id that hold a PARAM.SFO), the user picks one
+// and confirms, the directory is removed, and the list comes back until the user cancels (CELL_CANCEL = 1). There is no user interface here:
+// the user always picks the first entry of the list (newest first), confirms, and then cancels.
 u64 cellSaveDataDelete2(Args&) {
-  log(LogLevel::Error, "cellSaveDataDelete2: the save deletion list has no user interface in ps3rt; returning CELL_SAVEDATA_ERROR_NOTSUPPORTED");
-  return R(CELL_SAVEDATA_ERROR_NOTSUPPORTED);
+  const std::string prefix = RT().game_title_id();
+  std::vector<SaveDir> dirs;
+  if (!prefix.empty()) dirs = list_save_dirs(prefix);
+  dirs.erase(std::remove_if(dirs.begin(), dirs.end(), [](const SaveDir& d) { return d.sfo.get_string("SAVEDATA_DIRECTORY").empty(); }), dirs.end());
+  std::sort(dirs.begin(), dirs.end(), [](const SaveDir& x, const SaveDir& y) { return x.mtime > y.mtime; });
+  if (!dirs.empty()) {
+    fs::path hp;
+    if (!RT().vfs.resolve(std::string(kSaveRoot) + dirs[0].name, hp)) return R(CELL_SAVEDATA_ERROR_FAILURE);
+    std::error_code ec;
+    fs::remove_all(hp, ec);
+    if (ec) return R(CELL_SAVEDATA_ERROR_FAILURE);
+    log(LogLevel::Info, "cellSaveDataDelete2: deleted '%s' (auto-confirmed, no user interface)", dirs[0].name.c_str());
+  }
+  return R(1);  // CELL_CANCEL
 }
 
 }  // namespace

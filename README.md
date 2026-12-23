@@ -113,7 +113,7 @@ process exit, prx load/start/stop, forwarding of the syscall wrappers), `cellSys
 video out, audio out, message dialog auto-answered, screenshot), `cellSysmodule`, `cellGame` (boot check, data check, content permit, create/delete game data,
 PARAM.SFO parameters), `cellSaveData` (list/fixed/auto load and save with the SDK callback protocol; saves are directories under
 `/dev_hdd0/home/00000001/savedata/<dir>` with a `PARAM.SFO` and the game's files; the choice in the list stage is automatic: the focused or newest entry;
-`cellSaveDataDelete2` returns `NOTSUPPORTED`), `cellGcmSys` (context and control register in guest memory, command buffer segments with jump words, io mapping,
+`cellSaveDataDelete2` deletes the title's newest save without a dialog (RPCS3 semantics, auto-confirmed)), `cellGcmSys` (context and control register in guest memory, command buffer segments with jump words, io mapping,
 tiles, display buffers, flip commands, vblank/flip handlers through the `Gpu` hooks), `sys_io` (`cellPad` with controller state from the front end,
 `cellKb`/`cellMouse` report no device), `cellAudio` (ports, read index, `cellAudioAddData`, a 48 kHz mixer thread delivering stereo blocks to the
 front end), `sceNp` (offline), `sceNpTrophy` (unlock state kept in a ps3rt file; the disc's trophy pack is not read), `cellNetCtl` (disconnected), `cellRtc`,

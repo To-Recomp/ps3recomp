@@ -293,8 +293,18 @@ int main() {
     // loading with a prefix that matches nothing: no data
     m.w32(set_list + 8, t.str("NOPE"));
     CHECK_EQ(static_cast<u32>(t.hle(x, "cellSaveDataListLoad2", 0, set_list, set_buf, t.func(sd_list_load), t.func(sd_stat_load), t.func(sd_file_load), 0, 0)), 0x8002b40bu);
-    // a probe that ends the dialog at the list stage still learns there is nothing to load (Chronicles probes other titles' saves)
-    CHECK_EQ(static_cast<u32>(t.hle(x, "cellSaveDataListLoad2", 0, set_list, set_buf, t.func(sd_list_last), t.func(sd_stat_load), t.func(sd_file_load), 0, 0)), 0x8002b40bu);
+    // a probe that ends the dialog at the list stage (OK_LAST) gets CELL_OK even though nothing matches, as in RPCS3
+    CHECK_EQ(static_cast<u32>(t.hle(x, "cellSaveDataListLoad2", 0, set_list, set_buf, t.func(sd_list_last), t.func(sd_stat_load), t.func(sd_file_load), 0, 0)), 0u);
+    // PARAM.SFO carries the fields a console writes
+    CHECK(sfo.get_string("CATEGORY") == "SD");
+    CHECK(sfo.get_string("ACCOUNT_ID") == "0000000000000000");
+    CHECK(sfo.get_string("TITLE_ID").empty());
+    // cellSaveDataDelete2 removes the title's newest save (directories starting with the title id) and reports CELL_CANCEL
+    CHECK_EQ(static_cast<u32>(t.hle(x, "cellSaveDataDelete2", 0)), 1u);
+    CHECK(fs::is_directory(dir));  // the test title id does not prefix SAVE0000
+    t.rt->set_title_id("SAVE");
+    CHECK_EQ(static_cast<u32>(t.hle(x, "cellSaveDataDelete2", 0)), 1u);
+    CHECK(!fs::exists(dir));
   }
 
   // ---- cellPad ----

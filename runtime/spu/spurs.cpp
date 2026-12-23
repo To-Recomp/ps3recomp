@@ -16,6 +16,10 @@ inline int eff_priority(int p) { return p == 0 ? 0 : 16 - p; }
 std::atomic<u64> g_job_insns{0}, g_job_ns{0}, g_jobs{0};  // job run statistics (PS3RT_SPU_STATS)
 std::mutex g_ts_mutex;  // serialises every host side read-modify-write of taskset / SPURS words
 
+struct TsGuard {  // host side read-modify-write of taskset / SPURS words: SPU code updates the same words with atomics (signals, event flags), so exclude those too
+  std::lock_guard<std::mutex> a{g_ts_mutex}, b{reservation_mutex()};
+};
+
 inline std::atomic<u32>* word_at(u8* base, u32 ea) { return reinterpret_cast<std::atomic<u32>*>(base + ea); }
 
 struct Bits {  // a 128 bit task set as four host order words (task t: word t / 32, mask 0x80000000 >> (t % 32))
@@ -57,7 +61,7 @@ s32 TasksetOps::init_taskset(u32 spurs_ea, u32 taskset_ea, u64 args, u32 size, s
   if (!spurs_ea || !taskset_ea) return CELL_SPURS_TASK_ERROR_NULL_POINTER;
   if ((spurs_ea & 127) || (taskset_ea & 127)) return CELL_SPURS_TASK_ERROR_ALIGN;
   if (size < tsoff::size + 8 || !mapped(host, taskset_ea, size)) return CELL_SPURS_TASK_ERROR_INVAL;
-  std::lock_guard<std::mutex> lk(g_ts_mutex);
+  TsGuard lk;   // also excludes the SPU side getllar/putllc updates of the same words
   std::memset(host.mem + taskset_ea, 0, size);
   wr32(taskset_ea + tsoff::spurs + 4, spurs_ea);
   wr32(taskset_ea + tsoff::args, static_cast<u32>(args >> 32));
@@ -83,7 +87,7 @@ s32 TasksetOps::create_task(u32 taskset_ea, u32* task_id, u32 elf, u32 context, 
       if (ls_pattern[0] & 0xFC000000u) return CELL_SPURS_TASK_ERROR_INVAL;  // the SPURS management area cannot be saved
     }
   }
-  std::lock_guard<std::mutex> lk(g_ts_mutex);
+  TsGuard lk;   // also excludes the SPU side getllar/putllc updates of the same words
   Bits en = read_bits(*this, taskset_ea + tsoff::enabled);
   u32 id = kSpursMaxTask;
   for (u32 t = 0; t < kSpursMaxTask; t++)
@@ -104,7 +108,7 @@ s32 TasksetOps::create_task(u32 taskset_ea, u32* task_id, u32 elf, u32 context, 
 
 s32 TasksetOps::task_start(u32 taskset_ea, u32 task_id) {
   if (task_id >= kSpursMaxTask) return CELL_SPURS_TASK_ERROR_INVAL;
-  std::lock_guard<std::mutex> lk(g_ts_mutex);
+  TsGuard lk;   // also excludes the SPU side getllar/putllc updates of the same words
   const u32 a = taskset_ea + tsoff::pending_ready + 4 * (task_id >> 5);
   wr32(a, rd32(a) | (0x80000000u >> (task_id & 31)));
   return 0;
@@ -115,7 +119,7 @@ s32 TasksetOps::send_signal(u32 taskset_ea, u32 task_id, bool* wake) {
   if (!taskset_ea) return CELL_SPURS_TASK_ERROR_NULL_POINTER;
   if (taskset_ea & 127) return CELL_SPURS_TASK_ERROR_ALIGN;
   if (task_id >= kSpursMaxTask || rd32(taskset_ea + tsoff::wid) >= 32) return CELL_SPURS_TASK_ERROR_INVAL;
-  std::lock_guard<std::mutex> lk(g_ts_mutex);
+  TsGuard lk;   // also excludes the SPU side getllar/putllc updates of the same words
   const u32 k = task_id >> 5;
   const u32 mask = 0x80000000u >> (task_id & 31);
   const u32 signalled = rd32(taskset_ea + tsoff::signalled + 4 * k), running = rd32(taskset_ea + tsoff::running + 4 * k),
@@ -470,7 +474,7 @@ bool SpursKernel::Env::poll_status() { return k->other_workload_wants(spu_num, w
 s32 SpursKernel::Env::process_request(Spu& s, Request req, u32* sel_task, u32* sel_waiting) {
   TasksetOps& o = k->ops_;
   const u32 ts = taskset;
-  std::lock_guard<std::mutex> lk(g_ts_mutex);
+  TsGuard lk;   // also excludes the SPU side getllar/putllc updates of the same words
   Bits waiting = read_bits(o, ts + tsoff::waiting), running = read_bits(o, ts + tsoff::running), ready = read_bits(o, ts + tsoff::ready),
        pready = read_bits(o, ts + tsoff::pending_ready), enabled = read_bits(o, ts + tsoff::enabled), signalled = read_bits(o, ts + tsoff::signalled);
   // tasks started by the PPU become ready
@@ -836,6 +840,7 @@ bool SpursKernel::Env::on_out_intr_mbox(Spu& s, u32 value) {
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
   }
+  if (std::getenv("PS3RT_SPU_TRACE")) std::fprintf(stderr, "[spurs spu %u] %s event port %u (queue 0x%x, %s) data 0x%x -> %d\n", spu_num, send ? "send" : "throw", spup, queue, used ? "attached" : "port NOT attached", data, static_cast<int>(res));
   if (send) s.push_in_mbox(static_cast<u32>(res), true);
   return true;
 }

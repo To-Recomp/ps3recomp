@@ -49,6 +49,13 @@ struct FramePixels {
   std::vector<u8> rgba;  // top row first
 };
 
+// Counters of the GPU thread, printed once per second with PS3RT_RSX_STATS=1.
+struct RsxStats {
+  u64 draws = 0, tex_uploads = 0, tex_upload_us = 0, shader_compiles = 0, draw_us = 0, vertex_us = 0, flips = 0, flip_wait_us = 0, surface_flushes = 0, vertices = 0;
+  u64 sec_us[8] = {};  // draw() sections: 0 targets, 1 fragment program, 2 vertex program, 3 uniforms, 4 state+textures, 5 geometry upload+draw
+};
+extern RsxStats g_rsx_stats;  // written by the GPU thread only
+
 class GlBackend {
  public:
   GlBackend(gl::Api& gl, GuestMem& mem);

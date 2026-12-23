@@ -7,6 +7,7 @@
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <cstring>
 #include <future>
 #include <map>
@@ -220,6 +221,7 @@ struct RsxGpu::Impl : FifoMemory, FifoSink, GuestMem {
   void semaphore_release(u32 dma, u32 offset, u32 value);
   void semaphore_acquire(u32 value);
   void do_flip(u32 id);
+  void stats_tick();
   void debug_flip(u32 id, const Display& d);
   void wait_vblank();
   // ------------------------------------------------------------ transfers
@@ -318,6 +320,10 @@ void RsxGpu::Impl::begin_draw(u32 p) {
 
 // Decodes `count` vertices starting at (absolute) vertex `first` of every enabled array into the batch.
 bool RsxGpu::Impl::fill_attribs(DrawBatch& b, u32 first, u32 count) {
+  struct Timer {
+    std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+    ~Timer() { g_rsx_stats.vertex_us += std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count(); }
+  } timer;
   const u32 base = rf->get(NV4097_SET_VERTEX_DATA_BASE_OFFSET);
   b.vertex_count = count;
   std::vector<u8> tmp;
@@ -354,8 +360,12 @@ void RsxGpu::Impl::submit(DrawBatch& b) {
     return;
   }
   std::string err;
+  const auto t0 = std::chrono::steady_clock::now();
   if (!backend->draw(*rf, b, vp_generation, err)) fatal("RSX draw: %s", err.c_str());
+  g_rsx_stats.draw_us += std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
+  g_rsx_stats.vertices += b.vertex_count;
   ++draws;
+  ++g_rsx_stats.draws;
 }
 
 void RsxGpu::Impl::draw_ranges() {
@@ -530,6 +540,8 @@ void RsxGpu::Impl::semaphore_acquire(u32 value) {
 }
 
 void RsxGpu::Impl::wait_vblank() {
+  static const bool novsync = std::getenv("PS3RT_RSX_NOVSYNC") != nullptr;  // measurement aid: flips complete without waiting for the 60 Hz clock
+  if (novsync) return;
   std::unique_lock<std::mutex> lk(clock_m);
   const u64 t = tick;
   clock_cv.wait_for(lk, std::chrono::milliseconds(100), [&] { return tick != t || stop.load(); });
@@ -565,9 +577,43 @@ void RsxGpu::Impl::debug_flip(u32 id, const Display& d) {
   }
 }
 
+// PS3RT_RSX_STATS=1: one summary line per second (per-second deltas; times are GPU-thread milliseconds per second).
+void RsxGpu::Impl::stats_tick() {
+  static const bool on = std::getenv("PS3RT_RSX_STATS") != nullptr;
+  if (!on) return;
+  static auto last = std::chrono::steady_clock::now();
+  static RsxStats prev;
+  const auto now = std::chrono::steady_clock::now();
+  const double dt = std::chrono::duration<double>(now - last).count();
+  if (dt < 1.0) return;
+  const RsxStats& c = g_rsx_stats;
+#if defined(__linux__)
+  static double cpu_prev = 0;
+  timespec ts;
+  clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+  const double cpu_now = ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
+  std::fprintf(stderr, "[rsx stats] GPU thread CPU time %.0f ms/s; ", (cpu_now - cpu_prev) / dt);
+  cpu_prev = cpu_now;
+#endif
+  std::fprintf(stderr, "[rsx stats] %.0f flips/s, %llu draws/s (%llu vertices), draw %.0f ms (vertex decode %.0f ms), vblank wait %.0f ms, texture uploads %llu, shader compiles %llu\n",
+               (c.flips - prev.flips) / dt, static_cast<unsigned long long>((c.draws - prev.draws) / dt), static_cast<unsigned long long>((c.vertices - prev.vertices) / dt),
+               (c.draw_us - prev.draw_us) / 1000.0 / dt, (c.vertex_us - prev.vertex_us) / 1000.0 / dt, (c.flip_wait_us - prev.flip_wait_us) / 1000.0 / dt,
+               static_cast<unsigned long long>(c.tex_uploads - prev.tex_uploads), static_cast<unsigned long long>(c.shader_compiles - prev.shader_compiles));
+  std::fprintf(stderr, "[rsx stats] draw() sections ms/s: targets %.0f, fragment program %.0f, vertex program %.0f, uniforms %.0f, state+textures %.0f, geometry %.0f; surface creations %llu, write-backs %llu\n",
+               (c.sec_us[0] - prev.sec_us[0]) / 1000.0 / dt, (c.sec_us[1] - prev.sec_us[1]) / 1000.0 / dt, (c.sec_us[2] - prev.sec_us[2]) / 1000.0 / dt,
+               (c.sec_us[3] - prev.sec_us[3]) / 1000.0 / dt, (c.sec_us[4] - prev.sec_us[4]) / 1000.0 / dt, (c.sec_us[5] - prev.sec_us[5]) / 1000.0 / dt, static_cast<unsigned long long>(c.sec_us[6] - prev.sec_us[6]), static_cast<unsigned long long>(c.sec_us[7] - prev.sec_us[7]));
+  prev = c;
+  prev.draws = c.draws;
+  last = now;
+}
+
 void RsxGpu::Impl::do_flip(u32 id) {
   if (id > 7 || !display[id].set) fatal("RSX: flip of display buffer %u that was never set with cellGcmSetDisplayBuffer", id);
+  const auto fw0 = std::chrono::steady_clock::now();
   wait_vblank();
+  g_rsx_stats.flip_wait_us += std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - fw0).count();
+  ++g_rsx_stats.flips;
+  stats_tick();
   const Display& d = display[id];
   int ww = 0, wh = 0;
   host->drawable_size(ww, wh);

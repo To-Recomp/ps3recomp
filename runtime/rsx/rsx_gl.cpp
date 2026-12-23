@@ -1,5 +1,6 @@
 // OpenGL backend: surfaces, textures, shaders, draw / clear / present.
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -16,6 +17,22 @@
 #include "rsx_formats.hpp"
 
 namespace ps3rt::rsx {
+
+RsxStats g_rsx_stats;
+
+namespace {
+// Section timer for draw(): SEC(n) closes the previous section and starts section n.
+struct SecTimer {
+  std::chrono::steady_clock::time_point t = std::chrono::steady_clock::now();
+  int cur = -1;
+  void mark(int next) {
+    const auto n = std::chrono::steady_clock::now();
+    if (cur >= 0) g_rsx_stats.sec_us[cur] += std::chrono::duration_cast<std::chrono::microseconds>(n - t).count();
+    t = n;
+    cur = next;
+  }
+};
+}  // namespace
 
 static bool debug_log_shader() {
   static const bool on = [] {
@@ -141,6 +158,8 @@ struct GlBackend::Impl {
   u64 vp_gen_hash_gen = ~0ull, vp_hash = 0;
   GLuint current_program = 0;
   u64 draws = 0;
+  u64 fbo_sig = 0;
+  bool fbo_sig_valid = false;  // attachments of `fbo` as last bound by bind_targets (other users of the fbo must clear this)
   GLint max_aniso_i = 0;
   float max_aniso = 1.0f;
 
@@ -217,9 +236,12 @@ bool GlBackend::Impl::init(std::string& err) {
 // ---------------------------------------------------------------- surfaces
 
 GlBackend::Surface* GlBackend::Impl::find_surface(bool depth, u32 loc, u32 off, u32 fmt, u32 w, u32 h, u32 pitch, bool swz) {
+  // A pitch surface at the same address and pitch that is at least as large also serves smaller clips: a draw into the top-left
+  // w x h corner renders there (viewport and scissor are the clip), so a guest alternating between two clip sizes of one buffer
+  // does not recreate and re-upload the surface every time.
   for (auto& s : surfaces)
-    if (s->depth == depth && s->location == loc && s->offset == off && s->fmt == fmt && s->w == w && s->h == h && s->swizzled == swz &&
-        (swz || s->pitch == pitch))
+    if (s->depth == depth && s->location == loc && s->offset == off && s->fmt == fmt && s->swizzled == swz && (swz || s->pitch == pitch) &&
+        (swz ? (s->w == w && s->h == h) : (s->w >= w && s->h >= h)))
       return s.get();
   return nullptr;
 }
@@ -263,6 +285,9 @@ GlBackend::Surface* GlBackend::Impl::get_surface(bool depth, u32 loc, u32 off, u
       ++i;
     }
   }
+  ++g_rsx_stats.sec_us[6];  // surface creations (counter, not microseconds)
+  if (const char* e = std::getenv("PS3RT_RSX_LOG"); e && std::strstr(e, "surface"))
+    std::fprintf(stderr, "[rsx surface] create %s loc %u off 0x%X fmt %u %ux%u pitch %u%s\n", depth ? "depth" : "colour", loc, off, fmt, w, h, pitch, swz ? " swizzled" : "");
   auto s = std::make_unique<Surface>();
   s->depth = depth;
   s->location = loc;
@@ -316,6 +341,7 @@ void GlBackend::Impl::upload_surface(Surface& s) {
 }
 
 void GlBackend::Impl::flush_surface(Surface& s) {
+  ++g_rsx_stats.sec_us[7];  // surface write-backs (counter)
   s.dirty = false;
   ++write_epoch;
   gl.glBindTexture(GL_TEXTURE_2D, s.tex);
@@ -414,28 +440,36 @@ bool GlBackend::Impl::bind_targets(const RegFile& rf, const SurfaceConfig& sc, T
     t.depth = get_surface(true, sc.depth.location, sc.depth.offset, sc.depth_format, t.w, t.h, sc.depth.pitch ? sc.depth.pitch : t.w * (sc.depth_format == SURF_Z16 ? 2 : 4), swz);
   }
   gl.glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-  GLenum bufs[4];
-  int n = 0;
-  for (int i = 0; i < 4; ++i) {
-    if (t.color[i]) {
-      gl.glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0 + i, GL_TEXTURE_2D, t.color[i]->tex, 0);
-      bufs[i] = GL_COLOR_ATTACHMENT0 + i;
-      n = i + 1;
-    } else {
-      gl.glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0 + i, GL_TEXTURE_2D, 0, 0);
-      bufs[i] = GL_NONE;
+  // The attachments only change when the guest switches render targets: skip the rebinds and the completeness check otherwise.
+  u64 sig = 0xcbf29ce484222325ull;
+  for (int i = 0; i < 4; ++i) sig = mix64(sig, t.color[i] ? (static_cast<u64>(t.color[i]->tex) << 32 | t.color[i]->internal) : 0);
+  sig = mix64(sig, t.depth ? (static_cast<u64>(t.depth->tex) << 32 | t.depth->fmt) : 0);
+  if (!fbo_sig_valid || sig != fbo_sig) {
+    GLenum bufs[4];
+    int n = 0;
+    for (int i = 0; i < 4; ++i) {
+      if (t.color[i]) {
+        gl.glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0 + i, GL_TEXTURE_2D, t.color[i]->tex, 0);
+        bufs[i] = GL_COLOR_ATTACHMENT0 + i;
+        n = i + 1;
+      } else {
+        gl.glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0 + i, GL_TEXTURE_2D, 0, 0);
+        bufs[i] = GL_NONE;
+      }
     }
-  }
-  gl.glDrawBuffers(std::max(n, 1), bufs);
-  if (n == 0) gl.glReadBuffer(GL_NONE);
-  gl.glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, 0, 0);
-  gl.glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, 0, 0);
-  if (t.depth) {
-    gl.glFramebufferTexture2D(GL_FRAMEBUFFER, t.depth->fmt == SURF_Z16 ? GL_DEPTH_ATTACHMENT : GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, t.depth->tex, 0);
-  }
-  if (gl.glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-    err = "render target framebuffer is incomplete (colour format " + std::to_string(sc.color_format) + ", depth " + std::to_string(sc.depth_format) + ", " + std::to_string(t.w) + "x" + std::to_string(t.h) + ")";
-    return false;
+    gl.glDrawBuffers(std::max(n, 1), bufs);
+    if (n == 0) gl.glReadBuffer(GL_NONE);
+    gl.glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, 0, 0);
+    gl.glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, 0, 0);
+    if (t.depth) {
+      gl.glFramebufferTexture2D(GL_FRAMEBUFFER, t.depth->fmt == SURF_Z16 ? GL_DEPTH_ATTACHMENT : GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, t.depth->tex, 0);
+    }
+    if (gl.glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+      err = "render target framebuffer is incomplete (colour format " + std::to_string(sc.color_format) + ", depth " + std::to_string(sc.depth_format) + ", " + std::to_string(t.w) + "x" + std::to_string(t.h) + ")";
+      return false;
+    }
+    fbo_sig = sig;
+    fbo_sig_valid = true;
   }
   return true;
 }
@@ -443,6 +477,7 @@ bool GlBackend::Impl::bind_targets(const RegFile& rf, const SurfaceConfig& sc, T
 // ---------------------------------------------------------------- shaders
 
 GLuint GlBackend::Impl::compile(GLenum type, const std::string& src, std::string& err) {
+  ++g_rsx_stats.shader_compiles;
   GLuint s = gl.glCreateShader(type);
   const char* p = src.c_str();
   gl.glShaderSource(s, 1, &p, nullptr);
@@ -639,6 +674,7 @@ GlBackend::TexEntry* GlBackend::Impl::get_texture(const TextureUnit& tu, std::st
   }
   gl.glTexParameteri(e->target, GL_TEXTURE_BASE_LEVEL, 0);
   gl.glTexParameteri(e->target, GL_TEXTURE_MAX_LEVEL, static_cast<GLint>(d.mips) - 1);
+  ++g_rsx_stats.tex_uploads;
   return e;
 }
 
@@ -902,6 +938,8 @@ void GlBackend::clear(const RegFile& rf, u32 arg) {
 bool GlBackend::draw(const RegFile& rf, const DrawBatch& b, u32 vp_generation, std::string& err) {
   Impl& d = *d_;
   Api& gl = d.gl;
+  SecTimer sec;
+  sec.mark(0);
   const SurfaceConfig sc = decode_surface_config(rf);
   Impl::Targets t;
   if (!d.bind_targets(rf, sc, t, err)) return false;
@@ -915,6 +953,7 @@ bool GlBackend::draw(const RegFile& rf, const DrawBatch& b, u32 vp_generation, s
   FpTranslateState fst;
   for (u32 i = 0; i < 16; ++i) tex[i] = decode_texture_unit(rf, i, false);
 
+  sec.mark(1);
   // ---- fragment program ----
   const u32 sp = rf.get(NV4097_SET_SHADER_PROGRAM);
   const u32 fp_loc = (sp & 3) == 2 ? 1 : 0, fp_off = sp & ~3u;
@@ -971,6 +1010,7 @@ bool GlBackend::draw(const RegFile& rf, const DrawBatch& b, u32 vp_generation, s
   }
   FsEntry& fs = fit->second;
 
+  sec.mark(2);
   // ---- vertex program ----
   const u32 vstart = rf.get(NV4097_SET_TRANSFORM_PROGRAM_START);
   TextureUnit vtex[4];
@@ -1010,6 +1050,7 @@ bool GlBackend::draw(const RegFile& rf, const DrawBatch& b, u32 vp_generation, s
     d.current_program = prog;
   }
 
+  sec.mark(3);
   // ---- uniforms ----
   VsStateBlock vsb{};
   {
@@ -1076,6 +1117,7 @@ bool GlBackend::draw(const RegFile& rf, const DrawBatch& b, u32 vp_generation, s
     gl.glBufferSubData(GL_UNIFORM_BUFFER, 0, std::min<size_t>(lits.size() * 4, 512 * 16), lits.data());
   }
 
+  sec.mark(4);
   // ---- state and textures ----
   d.apply_state(rf, sc, t, true);
   for (u32 i = 0; i < 16; ++i)
@@ -1086,6 +1128,7 @@ bool GlBackend::draw(const RegFile& rf, const DrawBatch& b, u32 vp_generation, s
     if (vs.info.clip_planes & (1u << i)) gl.glEnable(GL_CLIP_DISTANCE0 + i); else gl.glDisable(GL_CLIP_DISTANCE0 + i);
   }
 
+  sec.mark(5);
   // ---- geometry ----
   HostPrimitive hp;
   if (!expand_primitive(b.prim, b.indexed ? &b.indices : nullptr, b.vertex_count, b.restart, hp)) {
@@ -1130,6 +1173,7 @@ bool GlBackend::draw(const RegFile& rf, const DrawBatch& b, u32 vp_generation, s
     gl.glDisable(GL_PRIMITIVE_RESTART);
     gl.glDrawArrays(hp.gl_mode, 0, static_cast<GLsizei>(b.vertex_count));
   }
+  sec.mark(-1);
   if (debug_log_draw()) {
     char line[1400];
     int n = std::snprintf(line, sizeof line, "[rsx draw #%llu] prim=%u n=%u%s rt=", static_cast<unsigned long long>(d.draws), b.prim, b.vertex_count, b.indexed ? " idx" : "");
@@ -1226,6 +1270,7 @@ void GlBackend::present(u32 location, u32 offset, u32 pitch, u32 width, u32 heig
   gl.glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, src, 0);
   gl.glReadBuffer(GL_COLOR_ATTACHMENT0);
   gl.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, d.fbo);
+  d.fbo_sig_valid = false;  // the shared fbo is re-attached below
   gl.glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, d.frame_tex, 0);
   for (int i = 1; i < 4; ++i) gl.glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0 + i, GL_TEXTURE_2D, 0, 0);
   gl.glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, 0, 0);

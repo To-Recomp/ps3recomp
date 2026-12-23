@@ -38,6 +38,9 @@ static void sd_list_save(PPCContext& c, uint8_t*) {  // (cbResult, listGet, list
   m.w32(set, 5);              // focus position NEWDATA
   m.w32(set + 16, g_sd_newdata);
 }
+static void sd_list_last(PPCContext& c, uint8_t*) {  // ends the dialog at the list stage (CELL_SAVEDATA_CBRESULT_OK_LAST), as a probe does
+  g_t->mem().w32(static_cast<ea_t>(c.r[3].u64), 1);
+}
 static void sd_list_load(PPCContext& c, uint8_t*) {  // focus the latest save
   g_t->mem().w32(static_cast<ea_t>(c.r[5].u64), 3);
 }
@@ -290,6 +293,8 @@ int main() {
     // loading with a prefix that matches nothing: no data
     m.w32(set_list + 8, t.str("NOPE"));
     CHECK_EQ(static_cast<u32>(t.hle(x, "cellSaveDataListLoad2", 0, set_list, set_buf, t.func(sd_list_load), t.func(sd_stat_load), t.func(sd_file_load), 0, 0)), 0x8002b40bu);
+    // a probe that ends the dialog at the list stage still learns there is nothing to load (Chronicles probes other titles' saves)
+    CHECK_EQ(static_cast<u32>(t.hle(x, "cellSaveDataListLoad2", 0, set_list, set_buf, t.func(sd_list_last), t.func(sd_stat_load), t.func(sd_file_load), 0, 0)), 0x8002b40bu);
   }
 
   // ---- cellPad ----

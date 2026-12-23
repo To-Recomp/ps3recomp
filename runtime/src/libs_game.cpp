@@ -342,7 +342,12 @@ u64 savedata_op(Args& a, SdOp op, ea_t set_list, ea_t set_buf, ea_t func_list, e
       const ea_t list_set = sc.take(24);
       cb_reset();
       call_guest(ctx, func_list, cb_result, list_get, list_set);
+      log(LogLevel::Info, "cellSaveData: list stage prefix '%s', %zu directories, callback result %d, focus %u, fixed %u, newData 0x%08x", prefix.c_str(), dirs.size(),
+          cb_code(), m.r32(list_set), m.r32(list_set + 8), m.r32(list_set + 16));
       if (cb_code() != 0 && cb_code() != 1) return R(CELL_SAVEDATA_ERROR_CBRESULT);
+      // A load from an empty list with no way to create data reports CELL_SAVEDATA_ERROR_NODATA, even if the callback ended the dialog
+      // (OK_LAST): the title probes other games' saves this way (Chronicles looks for Abyss/Graces/... data to unlock costumes).
+      if (is_load && dirs.empty() && !m.r32(list_set + 16) && m.r32(list_set + 8) == 0) return R(CELL_SAVEDATA_ERROR_NODATA);
       if (cb_code() == 1) return R(CELL_OK);  // the game finished at the list stage
       const u32 focus_pos = m.r32(list_set), fixed_num = m.r32(list_set + 8);
       const ea_t focus_dir = m.r32(list_set + 4), fixed_list = m.r32(list_set + 12), new_data = m.r32(list_set + 16);

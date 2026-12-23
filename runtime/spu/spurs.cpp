@@ -499,8 +499,8 @@ s32 SpursKernel::Env::process_request(Spu& s, Request req, u32* sel_task, u32* s
     case REQ_YIELD_TASK:
       if (me_valid()) { running.clr(me); waiting.set(me); }
       break;
-    case REQ_WAIT_SIGNAL:
-      if (me_valid() && !signalled.test(me)) { running.clr(me); ready.clr(me); waiting.set(me); }
+    case REQ_WAIT_SIGNAL:   // rc 1: the task now waits; rc 0: a signal arrived meanwhile (SPU code sets them too), it is consumed and the task keeps running
+      if (me_valid() && !signalled.test(me)) { running.clr(me); ready.clr(me); waiting.set(me); rc = 1; }
       else if (me_valid()) signalled.clr(me);
       break;
     case REQ_POLL: {
@@ -739,22 +739,13 @@ s32 SpursKernel::Env::syscall(Spu& s, u32 num, u32 arg) {
       if (process_request(s, REQ_POLL_SIGNAL, &dummy, &dummy) == 0) {
         rc = save_task_context(s);
         if (rc == 0) {
-          // re-check: a signal that arrived meanwhile keeps the task running
-          Bits sg;
-          {
-            std::lock_guard<std::mutex> lk(g_ts_mutex);
-            sg = read_bits(k->ops_, taskset + tsoff::signalled);
-          }
-          if (!(task_id < kSpursMaxTask && sg.test(task_id))) {
-            process_request(s, REQ_WAIT_SIGNAL, &dummy, &dummy);
-            switched = true;
-          } else {
-            process_request(s, REQ_POLL_SIGNAL, &dummy, &dummy);
-          }
+          // the decision to wait is taken atomically with the signal check: a signal that arrives meanwhile keeps the task running
+          if (process_request(s, REQ_WAIT_SIGNAL, &dummy, &dummy) == 1) switched = true;
         }
       }
       break;
     }
+
     case SYSCALL_POLL: {
       u32 dummy;
       rc = poll_status() ? 2 : 0;

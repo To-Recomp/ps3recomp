@@ -27,6 +27,8 @@ class RsxGpu final : public Gpu {
   void set_tile(u32 index, const GpuTile& t) override;
   void set_region(u32 index, const GpuRegion& z) override;
   void shutdown() override;
+  // Test accelerator: the guest vblank/flip clock rate in Hz (default 59.94; 'guest' time, so it is further multiplied by the time scale).
+  void set_vblank_hz(double hz);
 
   // ---- tools and tests ----
   // Waits until the GPU consumed everything up to put (true), or the time ran out.

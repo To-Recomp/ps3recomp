@@ -56,6 +56,13 @@ class HostThread {
   bool started_ = false;
 };
 
+// Test accelerator (ps3-run --time-scale N): guest time runs N times faster than host time. system time, the time base, guest sleeps,
+// sync-object timeouts and the RSX vblank clock all follow it, so the game's own delta-time logic stays coherent.
+void set_time_scale(double scale);
+double time_scale();
+// Host microseconds for a guest duration (the duration divided by the time scale).
+u64 scaled_host_us(u64 guest_us);
+
 // Microseconds on a monotonic clock since the first call (sys_time_get_system_time).
 u64 monotonic_us();
 // lv2 system time (sys_time_get_system_time): monotonic microseconds with a fixed non-zero origin.

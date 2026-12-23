@@ -1,5 +1,9 @@
 // NID derivation, memory, allocator. Expected values come from sha1sum on name+suffix (little endian first word) and by hand.
 #include "check.hpp"
+#include <chrono>
+#include <thread>
+
+#include "ps3rt/host.hpp"
 #include "ps3rt/memory.hpp"
 #include "ps3rt/nid.hpp"
 
@@ -57,5 +61,17 @@ int main() {
   CHECK(m.is_mapped(0x12000, 0x2000));
   CHECK(m.map(0x11000, 0x1000));
   CHECK_EQ(m.r32(0x11000), 0u);  // released pages come back zeroed
+  // time scale (test accelerator): guest durations shrink by the factor, guest time advances by it
+  {
+    ps3rt::set_time_scale(1.0);
+    CHECK_EQ(ps3rt::scaled_host_us(1000), 1000u);
+    ps3rt::set_time_scale(4.0);
+    CHECK_EQ(ps3rt::scaled_host_us(1000), 251u);  // 1000 / 4 + 1
+    const ps3rt::u64 g0 = ps3rt::monotonic_us();
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    const ps3rt::u64 dg = ps3rt::monotonic_us() - g0;
+    CHECK(dg >= 195000 && dg < 600000);  // about 4 x 50 ms of guest time (generous upper bound for a loaded host)
+    ps3rt::set_time_scale(1.0);
+  }
   return TEST_RESULT();
 }

@@ -64,6 +64,7 @@ struct RsxGpu::Impl : FifoMemory, FifoSink, GuestMem {
   std::mutex clock_m;
   std::condition_variable clock_cv;
   u64 tick = 0;
+  std::atomic<u32> vblank_period_us{16667};
 
   std::atomic<u64> frames{0}, draws{0};
   std::function<void(GlBackend&)> frame_cb;
@@ -1034,7 +1035,7 @@ void RsxGpu::Impl::clock_main() {
   using clock = std::chrono::steady_clock;
   auto next = clock::now();
   while (!stop) {
-    next += std::chrono::microseconds(16667);
+    next += std::chrono::microseconds(scaled_host_us(vblank_period_us.load()));
     std::this_thread::sleep_until(next);
     {
       std::lock_guard<std::mutex> lk(clock_m);
@@ -1087,6 +1088,10 @@ void RsxGpu::attach(Memory& mem, const GpuAttach& a) {
 
 // The flip itself runs when the FIFO reaches libgcm's flip command (GCM_FLIP_COMMAND), in order with the drawing before it.
 void RsxGpu::flip(u32, u32) {}
+
+void RsxGpu::set_vblank_hz(double hz) {
+  if (hz > 0) d_->vblank_period_us.store(static_cast<u32>(1000000.0 / hz));
+}
 
 void RsxGpu::wait_for_fifo(u32 put) {
   Impl& d = *d_;

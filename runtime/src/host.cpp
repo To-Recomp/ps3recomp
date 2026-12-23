@@ -185,17 +185,32 @@ HostThread::~HostThread() {
   if (started_) detach();
 }
 
+namespace {
+std::atomic<double> g_time_scale{1.0};
+}
+void set_time_scale(double scale) { g_time_scale.store(scale > 0 ? scale : 1.0); }
+double time_scale() { return g_time_scale.load(); }
+u64 scaled_host_us(u64 guest_us) {
+  const double k = g_time_scale.load();
+  return k == 1.0 ? guest_us : static_cast<u64>(static_cast<double>(guest_us) / k) + 1;
+}
+
+// Guest time = accumulated (host delta * scale), so changing the scale never makes time jump.
 u64 monotonic_us() {
-  static const auto t0 = std::chrono::steady_clock::now();
-  return static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());
+  static std::mutex m;
+  static auto last = std::chrono::steady_clock::now();
+  static double acc = 0;
+  std::lock_guard<std::mutex> lk(m);
+  const auto now = std::chrono::steady_clock::now();
+  acc += std::chrono::duration<double, std::micro>(now - last).count() * g_time_scale.load();
+  last = now;
+  return static_cast<u64>(acc);
 }
 
 u64 system_time_us() { return monotonic_us() + 1000000; }
 
 u64 timebase_ticks() {
-  static const auto t0 = std::chrono::steady_clock::now();
-  const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
-  const u64 n = static_cast<u64>(ns);
+  const u64 n = monotonic_us() * 1000ull;
   return n / 1000000000ull * kTimebaseFrequency + n % 1000000000ull * 798ull / 10000ull;
 }
 

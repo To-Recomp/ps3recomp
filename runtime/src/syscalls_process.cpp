@@ -129,11 +129,11 @@ u64 sys_time_get_rtc(Args& a) {
 }
 
 u64 sys_timer_usleep(Args& a) {
-  std::this_thread::sleep_for(std::chrono::microseconds(a.u64_(0)));
+  std::this_thread::sleep_for(std::chrono::microseconds(scaled_host_us(a.u64_(0))));
   return R(CELL_OK);
 }
 u64 sys_timer_sleep(Args& a) {
-  std::this_thread::sleep_for(std::chrono::seconds(a.u32_(0)));
+  std::this_thread::sleep_for(std::chrono::microseconds(scaled_host_us(static_cast<u64>(a.u32_(0)) * 1000000ull)));
   return R(CELL_OK);
 }
 u64 sys_time_get_timezone(Args& a) {

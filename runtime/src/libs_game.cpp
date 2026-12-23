@@ -78,6 +78,7 @@ u64 cellGameDataCheck(Args& a) {
   g.mode = type == 1 ? 1 : 3;
   g.dir = name;
   g.can_create = type == 3;
+  log(LogLevel::Info, "cellGameDataCheck(type %u, '%s') -> %s", type, dir.c_str(), have ? "exists" : "CELL_GAME_RET_NONE");
   return have ? R(CELL_OK) : R(2);  // CELL_GAME_RET_NONE
 }
 

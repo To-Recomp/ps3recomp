@@ -1,3 +1,5 @@
+#include <sstream>
+#include <fstream>
 #include <map>
 #include <algorithm>
 #include "runner.hpp"
@@ -41,6 +43,10 @@ void usage() {
                "  --log-hle           log every library function call\n"
                "  --press BTN SEC HOLD  hold a button from SEC seconds for HOLD seconds (CROSS CIRCLE SQUARE TRIANGLE START SELECT L1 L2 R1 R2 L3 R3 UP DOWN LEFT RIGHT; repeatable)\n"
                "  --pad-clock flips   --press/--stick times count guest flips (60 = one second) instead of wall time (robust on a loaded host)\n"
+               "  --script FILE       test script: at/wait/press/stick/poke/shot lines with # comments (times follow --pad-clock)\n"
+               "  --poke ADDR VAL AT  write a guest word at AT (TEST STATES ONLY: the game state is edited)\n"
+               "  --time-scale N      TEST ACCELERATOR: guest time runs N times faster (system time, sleeps, timeouts, vblank clock)\n"
+               "  --vblank-hz N       TEST ACCELERATOR: guest vblank/flip clock rate (default 60)\n"
                "  --stick LX LY SEC HOLD  push the left stick (0..255, 128 = centre) from SEC for HOLD seconds\n"
                "  --sample SEC        after SEC seconds sample every guest thread's lr for 2 s and print the most frequent (what is a stuck game looping on)\n"
                "  --trace-hle NAME[,NAME]  log the named library functions with arguments and result\n"
@@ -120,6 +126,93 @@ bool map_module(const PS3ModuleDesc& d, const std::string& game_dir, Memory& mem
   return true;
 }
 
+bool parse_button(const std::string& b, Config::PadScriptEvent& e) {
+  static const struct { const char* n; int d; u8 m; } kBtn[] = {
+      {"SELECT", 1, 0x01}, {"L3", 1, 0x02}, {"R3", 1, 0x04}, {"START", 1, 0x08}, {"UP", 1, 0x10}, {"RIGHT", 1, 0x20}, {"DOWN", 1, 0x40}, {"LEFT", 1, 0x80},
+      {"L2", 2, 0x01}, {"R2", 2, 0x02}, {"L1", 2, 0x04}, {"R1", 2, 0x08}, {"TRIANGLE", 2, 0x10}, {"CIRCLE", 2, 0x20}, {"CROSS", 2, 0x40}, {"SQUARE", 2, 0x80}};
+  for (const auto& k : kBtn)
+    if (b == k.n) {
+      (k.d == 1 ? e.digital1 : e.digital2) = k.m;
+      return true;
+    }
+  return false;
+}
+
+// Test script file (ps3-run --script FILE): one command per line, '#' starts a comment, times in flip-seconds with --pad-clock flips.
+//   at SEC | wait SEC          move the cursor (absolute / relative)
+//   press BTN HOLD             press at the cursor, then advance the cursor by HOLD
+//   stick LX LY HOLD           left stick (0..255) at the cursor for HOLD, then advance
+//   poke ADDR VAL [1|2|4]      write guest memory at the cursor (TEST STATES ONLY)
+//   shot FILE                  screenshot at the cursor
+struct Poke {
+  double at;
+  u32 addr, val, size;
+};
+bool load_script(const std::string& path, Config& cfg, std::vector<std::pair<double, std::string>>& shots, std::vector<Poke>& pokes) {
+  std::ifstream in(path);
+  if (!in) {
+    std::fprintf(stderr, "ps3-run: cannot read script %s\n", path.c_str());
+    return false;
+  }
+  std::string line;
+  double cur = 0;
+  int ln = 0;
+  while (std::getline(in, line)) {
+    ++ln;
+    const size_t h = line.find('#');
+    if (h != std::string::npos) line.resize(h);
+    std::istringstream ss(line);
+    std::string cmd;
+    if (!(ss >> cmd)) continue;
+    auto bad = [&](const char* why) {
+      std::fprintf(stderr, "ps3-run: %s:%d: %s\n", path.c_str(), ln, why);
+      return false;
+    };
+    if (cmd == "at") {
+      if (!(ss >> cur)) return bad("at SEC");
+    } else if (cmd == "wait") {
+      double w;
+      if (!(ss >> w)) return bad("wait SEC");
+      cur += w;
+    } else if (cmd == "press") {
+      std::string b;
+      double hold;
+      Config::PadScriptEvent e;
+      if (!(ss >> b >> hold) || !parse_button(b, e)) return bad("press BUTTON HOLD (unknown button?)");
+      e.start = cur;
+      e.hold = hold;
+      cfg.pad_script.push_back(e);
+      cur += hold;
+    } else if (cmd == "stick") {
+      int lx, ly;
+      double hold;
+      if (!(ss >> lx >> ly >> hold)) return bad("stick LX LY HOLD");
+      Config::PadScriptEvent e;
+      e.stick = true;
+      e.lx = static_cast<u8>(lx);
+      e.ly = static_cast<u8>(ly);
+      e.start = cur;
+      e.hold = hold;
+      cfg.pad_script.push_back(e);
+      cur += hold;
+    } else if (cmd == "poke") {
+      std::string a, v;
+      u32 sz = 4;
+      if (!(ss >> a >> v)) return bad("poke ADDR VAL [SIZE]");
+      ss >> sz;
+      if (sz != 1 && sz != 2 && sz != 4) return bad("poke size must be 1, 2 or 4");
+      pokes.push_back({cur, static_cast<u32>(std::strtoul(a.c_str(), nullptr, 0)), static_cast<u32>(std::strtoul(v.c_str(), nullptr, 0)), sz});
+    } else if (cmd == "shot") {
+      std::string f;
+      if (!(ss >> f)) return bad("shot FILE");
+      shots.emplace_back(cur, f);
+    } else {
+      return bad("unknown command");
+    }
+  }
+  return true;
+}
+
 }  // namespace
 
 int ps3rt_run_main(int argc, char** argv) {
@@ -129,6 +222,9 @@ int ps3rt_run_main(int argc, char** argv) {
   bool use_null_gpu = false, force_rsx = false, stats = false;
   double exit_after = 0, sample_at = 0;
   std::vector<std::pair<double, std::string>> screenshots;  // seconds since start, file
+  std::vector<Poke> pokes;
+  std::string script_file;
+  double time_scale_arg = 1.0, vblank_hz = 0;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     auto need = [&](const char* name) -> const char* {
@@ -158,20 +254,22 @@ int ps3rt_run_main(int argc, char** argv) {
     else if (a == "--press") {
       Config::PadScriptEvent e;
       const std::string b = need("--press");
-      static const struct { const char* n; int d; u8 m; } kBtn[] = {
-          {"SELECT", 1, 0x01}, {"L3", 1, 0x02}, {"R3", 1, 0x04}, {"START", 1, 0x08}, {"UP", 1, 0x10}, {"RIGHT", 1, 0x20}, {"DOWN", 1, 0x40}, {"LEFT", 1, 0x80},
-          {"L2", 2, 0x01}, {"R2", 2, 0x02}, {"L1", 2, 0x04}, {"R1", 2, 0x08}, {"TRIANGLE", 2, 0x10}, {"CIRCLE", 2, 0x20}, {"CROSS", 2, 0x40}, {"SQUARE", 2, 0x80}};
-      bool found = false;
-      for (const auto& k : kBtn)
-        if (b == k.n) {
-          (k.d == 1 ? e.digital1 : e.digital2) = k.m;
-          found = true;
-        }
-      if (!found) { std::fprintf(stderr, "--press: unknown button %s\n", b.c_str()); return 2; }
+      if (!parse_button(b, e)) { std::fprintf(stderr, "--press: unknown button %s\n", b.c_str()); return 2; }
       e.start = std::atof(need("--press"));
       e.hold = std::atof(need("--press"));
       cfg.pad_script.push_back(e);
     }
+    else if (a == "--script") script_file = need("--script");
+    else if (a == "--poke") {
+      Poke pk;
+      pk.addr = static_cast<u32>(std::strtoul(need("--poke"), nullptr, 0));
+      pk.val = static_cast<u32>(std::strtoul(need("--poke"), nullptr, 0));
+      pk.at = std::atof(need("--poke"));
+      pk.size = 4;
+      pokes.push_back(pk);
+    }
+    else if (a == "--time-scale") { time_scale_arg = std::atof(need("--time-scale")); }
+    else if (a == "--vblank-hz") { vblank_hz = std::atof(need("--vblank-hz")); }
     else if (a == "--pad-clock") {
       const std::string c = need("--pad-clock");
       if (c != "flips" && c != "wall") { std::fprintf(stderr, "--pad-clock takes flips or wall\n"); return 2; }
@@ -240,6 +338,8 @@ int ps3rt_run_main(int argc, char** argv) {
   if (cfg.nids_file.empty() && fs::exists(fs::path(PS3REC_CONFIG_DIR) / "nids.txt")) cfg.nids_file = (fs::path(PS3REC_CONFIG_DIR) / "nids.txt").string();
 #endif
 
+  if (!script_file.empty() && !load_script(script_file, cfg, screenshots, pokes)) return 2;
+  if (time_scale_arg != 1.0) set_time_scale(time_scale_arg);
   Runtime rt(cfg);
   std::string err;
   if (!rt.init(err)) {
@@ -276,6 +376,7 @@ int ps3rt_run_main(int argc, char** argv) {
     if (host) {
       auto g = std::make_unique<RsxGpu>(std::move(host));
       rsx_gpu = g.get();
+      if (vblank_hz > 0) rsx_gpu->set_vblank_hz(vblank_hz);
       rt.gpu = std::move(g);
     } else if (force_rsx) {
       std::fprintf(stderr, "ps3-run: --gpu rsx: no OpenGL 4.3 context (%s)\n", why.c_str());
@@ -350,6 +451,27 @@ int ps3rt_run_main(int argc, char** argv) {
       for (auto& p : v) std::fprintf(stderr, "thread 0x%x: %s", p.first, rt.guest_stack(p.first).c_str());
     });
   }
+  std::thread poker;
+  if (!pokes.empty()) {
+    std::sort(pokes.begin(), pokes.end(), [](const Poke& a, const Poke& b) { return a.at < b.at; });
+    poker = std::thread([&] {
+      const auto t0 = std::chrono::steady_clock::now();
+      for (const Poke& pk : pokes) {
+        while (!done && (cfg.pad_clock_flips ? rt.flips.load() < static_cast<u64>(pk.at * 60)
+                                             : std::chrono::steady_clock::now() - t0 < std::chrono::duration<double>(pk.at)))
+          std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        if (done) return;
+        if (!rt.mem.is_mapped(pk.addr, pk.size)) {
+          std::fprintf(stderr, "[ps3rt] poke 0x%08x: not mapped\n", pk.addr);
+          continue;
+        }
+        if (pk.size == 1) rt.mem.w8(pk.addr, static_cast<u8>(pk.val));
+        else if (pk.size == 2) rt.mem.w16(pk.addr, static_cast<u16>(pk.val));
+        else rt.mem.w32(pk.addr, pk.val);
+        std::fprintf(stderr, "[ps3rt] TEST STATE: poked 0x%08x = 0x%x (%u bytes)\n", pk.addr, pk.val, pk.size);
+      }
+    });
+  }
   std::thread shot;
   if (rsx_gpu && !screenshots.empty()) {
     std::sort(screenshots.begin(), screenshots.end());
@@ -388,6 +510,7 @@ int ps3rt_run_main(int argc, char** argv) {
 #endif
   guest.join();
   if (shot.joinable()) shot.join();
+  if (poker.joinable()) poker.join();
   if (sampler.joinable()) sampler.join();
   if (watchdog.joinable()) watchdog.join();
   rt.gpu->shutdown();  // before the window goes away

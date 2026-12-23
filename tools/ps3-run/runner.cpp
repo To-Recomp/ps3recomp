@@ -40,6 +40,7 @@ void usage() {
                "  --bringup-skip-spurs  cellSpursInitialize/Finalize succeed without SPU (bring-up only; later SPURS calls still abort)\n"
                "  --log-hle           log every library function call\n"
                "  --press BTN SEC HOLD  hold a button from SEC seconds for HOLD seconds (CROSS CIRCLE SQUARE TRIANGLE START SELECT L1 L2 R1 R2 L3 R3 UP DOWN LEFT RIGHT; repeatable)\n"
+               "  --pad-clock flips   --press/--stick times count guest flips (60 = one second) instead of wall time (robust on a loaded host)\n"
                "  --stick LX LY SEC HOLD  push the left stick (0..255, 128 = centre) from SEC for HOLD seconds\n"
                "  --sample SEC        after SEC seconds sample every guest thread's lr for 2 s and print the most frequent (what is a stuck game looping on)\n"
                "  --trace-hle NAME[,NAME]  log the named library functions with arguments and result\n"
@@ -170,6 +171,11 @@ int ps3rt_run_main(int argc, char** argv) {
       e.start = std::atof(need("--press"));
       e.hold = std::atof(need("--press"));
       cfg.pad_script.push_back(e);
+    }
+    else if (a == "--pad-clock") {
+      const std::string c = need("--pad-clock");
+      if (c != "flips" && c != "wall") { std::fprintf(stderr, "--pad-clock takes flips or wall\n"); return 2; }
+      cfg.pad_clock_flips = c == "flips";
     }
     else if (a == "--stick") {
       Config::PadScriptEvent e;
@@ -351,7 +357,11 @@ int ps3rt_run_main(int argc, char** argv) {
       const auto t0 = std::chrono::steady_clock::now();
       for (const auto& sc : screenshots) {
         const auto until = t0 + std::chrono::duration<double>(sc.first);
-        while (!done && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        if (cfg.pad_clock_flips) {
+          while (!done && rt.flips.load() < static_cast<u64>(sc.first * 60)) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        } else {
+          while (!done && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
         bool ok = false;
         for (int tries = 0; !done && !ok && tries < 150; ++tries) {
           rsx::FramePixels f;

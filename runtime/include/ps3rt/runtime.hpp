@@ -2,6 +2,7 @@
 #pragma once
 #include <functional>
 #include <memory>
+#include <atomic>
 #include <chrono>
 #include <string>
 #include <vector>
@@ -35,6 +36,7 @@ struct Config {
   };
   std::vector<PadScriptEvent> pad_script;
   std::vector<std::string> trace_hle;  // library function names (e.g. cellSaveDataListLoad2) logged with arguments and result, in the order called
+  bool pad_clock_flips = false;  // --pad-clock flips: script times are flips (60 per 'second') instead of wall seconds, so a loaded host cannot desynchronise the script
   bool trace_sync = false;    // log every blocking/synchronising syscall (thread, arguments, result, elapsed time) and thread start/exit
   bool trace_fs = false;      // log every sys_fs call with path, arguments and result
   std::vector<std::pair<ea_t, u32>> watches;  // guest ranges reported on every read/write (page protection; see watch.hpp)
@@ -81,6 +83,7 @@ class Runtime {
   ProcessParam param;
   Memory mem;
   Vfs vfs;
+  std::atomic<u64> flips{0};  // flip commands issued by the guest
   const std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();  // pad script times are relative to this
   Kernel kernel;
   Dispatch dispatch;

@@ -373,10 +373,12 @@ u64 cellGcmSetFlip(Args& a) {
   return static_cast<s32>(r) < 0 ? R(CELL_GCM_ERROR_FAILURE) : R(CELL_OK);
 }
 u64 _cellGcmSetFlipCommand(Args& a) {
+  RT().flips.fetch_add(1, std::memory_order_relaxed);
   prepare_flip(a, a.ptr(0), a.u32_(1), 0, 0, false);
   return 0;
 }
 u64 _cellGcmSetFlipCommandWithWaitLabel(Args& a) {
+  RT().flips.fetch_add(1, std::memory_order_relaxed);
   // (ctx, id, label_index, label_value)
   prepare_flip(a, a.ptr(0), a.u32_(1), a.u32_(2), a.u32_(3), true);
   return 0;

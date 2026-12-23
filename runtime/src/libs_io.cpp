@@ -57,7 +57,8 @@ u64 cellPadGetData(Args& a) {
   PadState s = p.pad[port];
   // Scripted input (Config::pad_script) is ORed on top of the real state; a stick event overrides the left stick while it is active.
   {
-    const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - Runtime::get().started).count();
+    const double t = Runtime::get().cfg.pad_clock_flips ? static_cast<double>(Runtime::get().flips.load(std::memory_order_relaxed)) / 60.0
+                                                         : std::chrono::duration<double>(std::chrono::steady_clock::now() - Runtime::get().started).count();
     for (const auto& e : Runtime::get().cfg.pad_script) {
       if (t < e.start || t >= e.start + e.hold) continue;
       if (e.stick) {

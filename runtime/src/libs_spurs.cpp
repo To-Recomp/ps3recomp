@@ -31,6 +31,11 @@ std::map<u32, std::shared_ptr<SpursObj>> g_spurs;
 struct QueueObj { u32 owner = 0; u32 queue_id = 0; u8 port = 0xFF; bool attached = false, lf = false; };
 std::map<u32, QueueObj> g_queues;  // CellSpursQueue / LFQueue ea -> host state
 std::mutex g_ef;                   // event flag control updates by the PPU side
+// The SPU side event flag code updates the same line with getllar/putllc: a PPU check-then-register (wait) or check-then-wake (set) must be atomic against
+// it too, or an SPU set that lands between the PPU's look and its write is lost and the waiter sleeps forever.
+struct EfGuard {
+  std::lock_guard<std::mutex> a{g_ef}, b{spu::reservation_mutex()};
+};
 
 inline u64 E(u32 code) { return static_cast<u64>(static_cast<s64>(static_cast<s32>(code))); }
 Runtime& RT() { return Runtime::get(); }
@@ -413,7 +418,7 @@ u64 cellSpursEventFlagClear(Args& a) {
   const ea_t ef = a.ptr(0);
   if (!ef) return E(CELL_SPURS_TASK_ERROR_NULL_POINTER);
   if (ef & 127) return E(CELL_SPURS_TASK_ERROR_ALIGN);
-  std::lock_guard<std::mutex> lk(g_ef);
+  EfGuard lk;
   wr16(ef + EF_events, rd16(ef + EF_events) & ~static_cast<u16>(a.u32_(1)));
   return 0;
 }
@@ -451,7 +456,7 @@ u64 cellSpursEventFlagSet(Args& a) {
   u8 ppu_slot = 0;
   u16 ppu_events = 0, pending_recv = 0, pending_events[16] = {};
   {
-    std::lock_guard<std::mutex> lk(g_ef);
+    EfGuard lk;
     u16 events = rd16(ef + EF_events), spu_pending = rd16(ef + EF_pendingRecvSpu), ppu_mask = rd16(ef + EF_ppuWaitMask);
     u8 slot_mode = P(ef)[EF_ppuWaitSlotMode], ppu_pending = P(ef)[EF_ppuPendingRecv];
     u16 to_clear = 0;
@@ -517,7 +522,7 @@ u64 event_flag_wait(Args& a, u32 block) {
   bool recv = false;
   u16 received = 0;
   {
-    std::lock_guard<std::mutex> lk(g_ef);
+    EfGuard lk;
     u16 events = rd16(ef + EF_events);
     const u16 relevant = events & mask;
     if (dir == DIR_ANY2ANY) {
@@ -552,7 +557,7 @@ u64 event_flag_wait(Args& a, u32 block) {
     if (rc) fatal("cellSpursEventFlagWait: waiting on the event queue failed (0x%08x)", static_cast<unsigned>(rc));
     const u32 slot = dir == DIR_ANY2ANY ? (P(ef)[EF_ppuWaitSlotMode] >> 4) : 0;
     received = rd16(ef + EF_pendingEvents + 2 * slot);
-    std::lock_guard<std::mutex> lk(g_ef);
+    EfGuard lk;
     P(ef)[EF_ppuPendingRecv] = 0;
   }
   wr16(maskp, received);

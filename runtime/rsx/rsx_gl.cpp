@@ -105,6 +105,7 @@ struct GlBackend::Surface {
   bool swizzled = false;
   u32 w = 0, h = 0;
   GLuint tex = 0;
+  u64 uid = 0;  // never reused (GL texture names are): identifies the attachment of the shared fbo
   GLenum internal = 0;
   bool dirty = false;
   u64 used = 0;
@@ -158,6 +159,7 @@ struct GlBackend::Impl {
   u64 vp_gen_hash_gen = ~0ull, vp_hash = 0;
   GLuint current_program = 0;
   u64 draws = 0;
+  u64 surface_uid = 0;
   u64 fbo_sig = 0;
   bool fbo_sig_valid = false;  // attachments of `fbo` as last bound by bind_targets (other users of the fbo must clear this)
   GLint max_aniso_i = 0;
@@ -289,6 +291,7 @@ GlBackend::Surface* GlBackend::Impl::get_surface(bool depth, u32 loc, u32 off, u
   if (const char* e = std::getenv("PS3RT_RSX_LOG"); e && std::strstr(e, "surface"))
     std::fprintf(stderr, "[rsx surface] create %s loc %u off 0x%X fmt %u %ux%u pitch %u%s\n", depth ? "depth" : "colour", loc, off, fmt, w, h, pitch, swz ? " swizzled" : "");
   auto s = std::make_unique<Surface>();
+  s->uid = ++surface_uid;
   s->depth = depth;
   s->location = loc;
   s->offset = off;
@@ -442,8 +445,8 @@ bool GlBackend::Impl::bind_targets(const RegFile& rf, const SurfaceConfig& sc, T
   gl.glBindFramebuffer(GL_FRAMEBUFFER, fbo);
   // The attachments only change when the guest switches render targets: skip the rebinds and the completeness check otherwise.
   u64 sig = 0xcbf29ce484222325ull;
-  for (int i = 0; i < 4; ++i) sig = mix64(sig, t.color[i] ? (static_cast<u64>(t.color[i]->tex) << 32 | t.color[i]->internal) : 0);
-  sig = mix64(sig, t.depth ? (static_cast<u64>(t.depth->tex) << 32 | t.depth->fmt) : 0);
+  for (int i = 0; i < 4; ++i) sig = mix64(sig, t.color[i] ? t.color[i]->uid : 0);
+  sig = mix64(sig, t.depth ? t.depth->uid : 0);
   if (!fbo_sig_valid || sig != fbo_sig) {
     GLenum bufs[4];
     int n = 0;

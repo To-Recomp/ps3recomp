@@ -168,6 +168,8 @@ to the guest top row means the VP epilogue applies the viewport transform and no
 bound textures), every flip, and the GLSL of each translated program; `PS3RT_RSX_TRACE=<n>` prints the first n FIFO methods; `PS3RT_RSX_DUMP=<dir>` (+ `PS3RT_RSX_DUMP_MAX`,
 `PS3RT_RSX_DUMP_EVERY`) writes the presented frame and every colour surface as PNG at each flip. The frame the RSX hands to the screenshot / PNG dump is opaque (scan-out ignores alpha).
 
+`PS3RT_RSX_STATS=1` prints one line per second: flips/s, draws/s, draw time, vblank wait, texture uploads, shader compiles, surface creations and write-backs, and the per-section cost of `draw()`; `PS3RT_RSX_NOVSYNC=1` makes flips complete without waiting for the 60 Hz clock (measurement only).
+
 **Tests** (`ctest -R rsx`): `rsx_fifo` (decoder), `rsx_formats` (hand-computed pixel/vertex/texture decoding, Morton layout, DXT, half floats), `rsx_program` (microcode
 assembler -> GLSL structure), `rsx_ops` (71 shader operations executed on the GPU and compared with values computed by hand), `rsx_textures`, `rsx_gl` (clear, triangle,
 blend, depth, indexed, immediate, render-to-texture, write-back, semaphores, flip) and `rsx_sdl_present` (window orientation). The GL tests need an OpenGL 4.3 context

@@ -207,8 +207,9 @@ bool decode_texture_level(const TexDesc& d, const TexSubLayout& l, const u8* src
   const u32 w = l.width, h = l.height, dp = l.depth;
   const u32 bw = (w + fi.block_texels - 1) / fi.block_texels, bh = fi.block_texels == 4 ? (h + 3) / 4 : h;
   // address of block (bx, by, bz) of this level
+  // Compressed formats ignore the swizzle flag: their blocks are always in row order (a swizzled DXT texture has no row padding).
   auto blk = [&](u32 bx, u32 by, u32 bz) -> const u8* {
-    if (d.linear) return src + (static_cast<size_t>(bz) * bh + by) * l.pitch + static_cast<size_t>(bx) * fi.block_bytes;
+    if (d.linear || fi.compressed) return src + (static_cast<size_t>(bz) * bh + by) * l.pitch + static_cast<size_t>(bx) * fi.block_bytes;
     return src + static_cast<size_t>(morton_index(bx, by, bz, bw, bh, dp)) * fi.block_bytes;
   };
   const u32 f = d.format;

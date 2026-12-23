@@ -541,6 +541,14 @@ void RsxGpu::Impl::debug_flip(u32 id, const Display& d) {
   static const char* log_env = std::getenv("PS3RT_RSX_LOG");
   static const char* dump_dir = std::getenv("PS3RT_RSX_DUMP");
   static const long dump_max = std::getenv("PS3RT_RSX_DUMP_MAX") ? std::atol(std::getenv("PS3RT_RSX_DUMP_MAX")) : 40;
+  // PS3RT_RSX_DUMP_AFTER=<s>: dump every colour surface after each draw of the first whole frame presented after s seconds.
+  static const double after = std::getenv("PS3RT_RSX_DUMP_AFTER") ? std::atof(std::getenv("PS3RT_RSX_DUMP_AFTER")) : -1.0;
+  if (after >= 0 && dump_dir) {
+    static const auto t0 = std::chrono::steady_clock::now();
+    static int phase = 0;  // 0 waiting, 1 armed (this frame being drawn), 2 done
+    if (phase == 1) { backend->arm_draw_dump(false); phase = 2; }
+    else if (phase == 0 && std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() >= after) { backend->arm_draw_dump(true); phase = 1; }
+  }
   if (log_env && std::strstr(log_env, "flip"))
     std::fprintf(stderr, "[rsx flip #%llu] buffer %u offset 0x%X pitch %u %ux%u, draws so far %llu\n", static_cast<unsigned long long>(frames), id, d.offset, d.pitch, d.width,
                  d.height, static_cast<unsigned long long>(draws.load()));

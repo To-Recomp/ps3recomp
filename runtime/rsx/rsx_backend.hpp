@@ -67,6 +67,7 @@ class GlBackend {
   void frame_end() { ++frame_epoch_; }
   bool read_last_frame(FramePixels& out);
   // Debug aid: writes every colour surface as <dir>/<tag>_rt_<location>_<offset>.png.
+  void arm_draw_dump(bool on) { draw_dump_armed_ = on; }
   void dump_surfaces(const std::string& dir, const std::string& tag);
   // Test support: color surface contents as RGBA8, top row first. False when no such surface exists.
   bool read_color_surface(u32 location, u32 offset, FramePixels& out);
@@ -79,6 +80,7 @@ class GlBackend {
   gl::Api& gl_;
   GuestMem& mem_;
   u64 frame_epoch_ = 1;
+  bool draw_dump_armed_ = false;
 };
 
 }  // namespace ps3rt::rsx

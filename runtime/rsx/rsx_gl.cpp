@@ -1139,10 +1139,10 @@ bool GlBackend::draw(const RegFile& rf, const DrawBatch& b, u32 vp_generation, s
     n += std::snprintf(line + n, sizeof line - n, "vp.scale=%g,%g,%g off=%g,%g,%g scissor=0x%X,0x%X ", rf.getf(NV4097_SET_VIEWPORT_SCALE), rf.getf(NV4097_SET_VIEWPORT_SCALE + 4),
                        rf.getf(NV4097_SET_VIEWPORT_SCALE + 8), rf.getf(NV4097_SET_VIEWPORT_OFFSET), rf.getf(NV4097_SET_VIEWPORT_OFFSET + 4),
                        rf.getf(NV4097_SET_VIEWPORT_OFFSET + 8), rf.get(NV4097_SET_SCISSOR_HORIZONTAL), rf.get(NV4097_SET_SCISSOR_VERTICAL));
-    n += std::snprintf(line + n, sizeof line - n, "vs=%016llx fs=%016llx blend=%u(sf 0x%X df 0x%X eq 0x%X) cmask=0x%X ztest=%u(0x%X mask %u) atest=%u cull=%u ",
+    n += std::snprintf(line + n, sizeof line - n, "vs=%016llx fs=%016llx blend=%u(sf 0x%X df 0x%X eq 0x%X) cmask=0x%X ztest=%u(0x%X mask %u) atest=%u cull=%u zmm=0x%X front=0x%X cullf=0x%X ",
                        static_cast<unsigned long long>(vkey), static_cast<unsigned long long>(fkey), rf.get(NV4097_SET_BLEND_ENABLE) & 1, rf.get(NV4097_SET_BLEND_FUNC_SFACTOR),
                        rf.get(NV4097_SET_BLEND_FUNC_DFACTOR), rf.get(NV4097_SET_BLEND_EQUATION), rf.get(NV4097_SET_COLOR_MASK), rf.get(NV4097_SET_DEPTH_TEST_ENABLE) & 1,
-                       rf.get(NV4097_SET_DEPTH_FUNC), rf.get(NV4097_SET_DEPTH_MASK) & 1, rf.get(NV4097_SET_ALPHA_TEST_ENABLE) & 1, rf.get(NV4097_SET_CULL_FACE_ENABLE) & 1);
+                       rf.get(NV4097_SET_DEPTH_FUNC), rf.get(NV4097_SET_DEPTH_MASK) & 1, rf.get(NV4097_SET_ALPHA_TEST_ENABLE) & 1, rf.get(NV4097_SET_CULL_FACE_ENABLE) & 1, rf.get(NV4097_SET_ZMIN_MAX_CONTROL), rf.get(NV4097_SET_FRONT_FACE), rf.get(NV4097_SET_CULL_FACE));
     for (u32 i = 0; i < 16; ++i)
       if ((fs.info.tex_used & (1u << i)) && n < static_cast<int>(sizeof line) - 120)
         n += std::snprintf(line + n, sizeof line - n, "tex%u[%s fmt 0x%X %ux%u loc %u @0x%X pitch %u remap 0x%X] ", i, tex[i].enabled ? "on" : "OFF", tex[i].format, tex[i].width,
@@ -1150,6 +1150,15 @@ bool GlBackend::draw(const RegFile& rf, const DrawBatch& b, u32 vp_generation, s
     std::fprintf(stderr, "%s\n", line);
   }
   ++d.draws;
+  {  // PS3RT_RSX_DUMP_FRAME=<n> with PS3RT_RSX_DUMP=<dir>: every colour surface after each draw of flip number n
+    static const long frame_n = std::getenv("PS3RT_RSX_DUMP_FRAME") ? std::atol(std::getenv("PS3RT_RSX_DUMP_FRAME")) : -1;
+    static const char* dir = std::getenv("PS3RT_RSX_DUMP");
+    if (dir && ((frame_n >= 0 && static_cast<long>(frame_epoch_) - 1 == frame_n) || draw_dump_armed_)) {
+      char tag[64];
+      std::snprintf(tag, sizeof tag, "draw%06llu", static_cast<unsigned long long>(d.draws));
+      dump_surfaces(dir, tag);
+    }
+  }
   return true;
 }
 

@@ -243,6 +243,25 @@ int main() {
     CHECK(decode_texture_level(d, l[0], two, im, err));
     CHECK_EQ(im.data[(0 * 8 + 0) * 4], 255u);           // block 0 pixel 0: red
     CHECK_EQ(im.data[(0 * 8 + 4) * 4 + 2], 255u);       // block 1 pixel 0: c0 = 0x001F blue
+    // A swizzled DXT texture is NOT Morton ordered (compressed formats ignore the swizzle flag): 16x8 = 4x2 blocks in row order,
+    // block 2 (third in memory) belongs to column 2 of row 0, where a Morton layout would put block index 4. Each block is solid:
+    // c0 = c1 = pure blue with the block number in the low blue bits (n << 0 of the 5 bit field).
+    u8 eight[8 * 8] = {};
+    for (int n = 0; n < 8; ++n) {
+      eight[n * 8 + 0] = static_cast<u8>(n * 4);  // c0 low byte = blue field n*4 (green/red zero)
+      eight[n * 8 + 2] = static_cast<u8>(n * 4);  // c1 = c0: all four palette entries equal
+    }
+    TexDesc sw;
+    sw.format = TEX_DXT1; sw.width = 16; sw.height = 8; sw.linear = false;
+    const auto ls = texture_layout(sw);
+    DecodedImage ims;
+    CHECK(decode_texture_level(sw, ls[0], eight, ims, err));
+    auto blue = [&](u32 x, u32 y) { return static_cast<u32>(ims.data[(y * 16 + x) * 4 + 2]); };
+    auto blue_expect = [](u32 n) { const u32 v = n * 4; return (v << 3) | (v >> 2); };
+    CHECK_EQ(blue(8, 0), blue_expect(2));    // column 2, row 0 = memory block 2
+    CHECK_EQ(blue(12, 0), blue_expect(3));
+    CHECK_EQ(blue(0, 4), blue_expect(4));    // row 1 starts at memory block 4
+    CHECK_EQ(blue(12, 4), blue_expect(7));
   }
 
   // ---- vertex attributes ----

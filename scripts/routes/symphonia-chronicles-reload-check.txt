@@ -20,8 +20,9 @@ waitfor title63,title66,title69,title72,title75,title78,title81 timeout 120
 mark title
 shot shots/01-title.png
 wait 1
-tap CROSS 0.3 3 until !title63,title66,title69,title72,title75,title78,title81 timeout 60
-wait 12
+# the first CROSS loads (the save is auto-selected); the field has nothing to answer to a few more
+tap CROSS 0.3 3 for 18
+wait 6
 mark loaded
 shot shots/02-reloaded.png
 press TRIANGLE 0.3

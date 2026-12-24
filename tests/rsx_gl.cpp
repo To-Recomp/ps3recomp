@@ -272,6 +272,50 @@ int main() {
     CHECK_PX(fb, 0, 7, 255, 255, 0, 255, 0);
   }
 
+  // ---------------------------------------------------------------- a strip and a triangle list split over several draw words (at most 256 elements each) are one stream
+  {
+    h.set_surface(0x100000, 8 * 4, 8, 8);
+    h.method(NV4097_SET_COLOR_CLEAR_VALUE, 0);
+    h.method(NV4097_CLEAR_SURFACE, 0xF0);
+    h.upload_vp(vp_pass_const(), 1);
+    h.vp_const(0, 1, 1, 0, 1);
+    h.use_fp(fp_mov_col0());
+    const u32 v = h.alloc_data(64), idx = h.alloc_data(16);
+    h.put_floats(v, {-1, -1, 0, 1, 1, -1, 0, 1, -1, 1, 0, 1, 1, 1, 0, 1});  // strip order: the quad is (0 1 2) + (2 1 3)
+    for (int i = 0; i < 4; ++i) h.mem.w16(kIo + idx + i * 2, static_cast<u16>(i));
+    h.array(0, VTX_F, 4, 16, v);
+    h.method(NV4097_SET_INDEX_ARRAY_ADDRESS, idx);
+    h.method(NV4097_SET_INDEX_ARRAY_DMA, 1 | (1u << 4));
+    h.method(NV4097_SET_BEGIN_END, 6);  // TRIANGLE_STRIP in two words of two indices: neither word holds a triangle on its own
+    h.method(NV4097_DRAW_INDEX_ARRAY, 0 | (1u << 24));
+    h.method(NV4097_DRAW_INDEX_ARRAY, 2 | (1u << 24));
+    h.method(NV4097_SET_BEGIN_END, 0);
+    h.submit();
+    CHECK(h.surface(0x100000, fb));
+    CHECK_PX(fb, 0, 0, 255, 255, 0, 255, 0);
+    CHECK_PX(fb, 7, 7, 255, 255, 0, 255, 0);
+    CHECK_PX(fb, 7, 0, 255, 255, 0, 255, 0);
+    CHECK_PX(fb, 0, 7, 255, 255, 0, 255, 0);
+    // a triangle list: the second triangle straddles the two draw words (4 + 2 indices)
+    h.method(NV4097_SET_COLOR_CLEAR_VALUE, 0);
+    h.method(NV4097_CLEAR_SURFACE, 0xF0);
+    const u32 v2 = h.alloc_data(96), idx2 = h.alloc_data(16);
+    h.put_floats(v2, {-1, 1, 0, 1, 1, 1, 0, 1, 1, -1, 0, 1, -1, 1, 0, 1, -1, -1, 0, 1, 1, -1, 0, 1});  // (upper right) + (lower left)
+    for (int i = 0; i < 6; ++i) h.mem.w16(kIo + idx2 + i * 2, static_cast<u16>(i));
+    h.array(0, VTX_F, 4, 16, v2);
+    h.method(NV4097_SET_INDEX_ARRAY_ADDRESS, idx2);
+    h.method(NV4097_SET_BEGIN_END, 5);
+    h.method(NV4097_DRAW_INDEX_ARRAY, 0 | (3u << 24));
+    h.method(NV4097_DRAW_INDEX_ARRAY, 4 | (1u << 24));
+    h.method(NV4097_SET_BEGIN_END, 0);
+    h.submit();
+    CHECK(h.surface(0x100000, fb));
+    CHECK_PX(fb, 0, 0, 255, 255, 0, 255, 0);
+    CHECK_PX(fb, 7, 7, 255, 255, 0, 255, 0);
+    CHECK_PX(fb, 7, 0, 255, 255, 0, 255, 0);
+    CHECK_PX(fb, 0, 7, 255, 255, 0, 255, 0);
+  }
+
   // ---------------------------------------------------------------- immediate mode (vertex registers) and inline array
   {
     h.set_surface(0x100000, 8 * 4, 8, 8);

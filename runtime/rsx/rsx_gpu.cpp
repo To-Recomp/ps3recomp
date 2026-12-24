@@ -77,6 +77,13 @@ struct RsxGpu::Impl : FifoMemory, FifoSink, GuestMem {
   u32 prim = 0;
   struct Range { u32 first, count; };
   std::vector<Range> ranges;
+  // One DRAW_ARRAYS/DRAW_INDEX_ARRAY word carries at most 256 elements; the words of a begin/end pair are one continuous element stream (a strip,
+  // fan or triangle list runs across the words), so a word that starts where the previous one ended extends it.
+  void add_range(u32 v) {
+    const Range r{v & 0xFFFFFF, (v >> 24) + 1};
+    if (!ranges.empty() && ranges.back().first + ranges.back().count == r.first) ranges.back().count += r.count;
+    else ranges.push_back(r);
+  }
   enum class Cmd { None, Array, Indexed, Inline } cmd = Cmd::None;
   std::vector<u8> inline_data;
   std::vector<u32> element_indices;
@@ -862,11 +869,11 @@ void RsxGpu::Impl::method(u32 m, u32 v) {
       return;
     case NV4097_DRAW_ARRAYS:
       cmd = Cmd::Array;
-      ranges.push_back({v & 0xFFFFFF, (v >> 24) + 1});
+      add_range(v);
       return;
     case NV4097_DRAW_INDEX_ARRAY:
       cmd = Cmd::Indexed;
-      ranges.push_back({v & 0xFFFFFF, (v >> 24) + 1});
+      add_range(v);
       return;
     case NV4097_INLINE_ARRAY: {
       cmd = Cmd::Inline;

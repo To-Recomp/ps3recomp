@@ -1,0 +1,82 @@
+# Tales of Symphonia Chronicles (PS3, NPEB01389): launcher -> title -> Load Game (a save made at the Memory Circle in Iselia) -> out of the
+# village to the field -> first field battle -> save from the field menu (System > Save) -> quit. Windows and Linux alike.
+#
+# Needs user data that holds a save of the game at the Memory Circle (see symphonia-chronicles-new-game-classroom.txt for the start of the game);
+# the title menu opens with Load Game selected when a save exists. Follows the screen, so a slower machine only waits longer; at --time-scale 1 or 4.
+# Where the battle happens depends on the game's own random numbers: the field patrol walks a square (down, right, up, left) until the white
+# flash that opens the battle. The result is read from the screenshots (shots/), not asserted by the script.
+# The second half is symphonia-chronicles-reload-check.txt: run it afterwards on the same user data.
+# Run: ps3-run <PS3_GAME> --headless --pad-clock flips --time-scale 4 --user-dir <dir> --script this-file --exit-after 1200
+sig launch 3 78909195a49d8b82ad9e97cbc3c89c94e3dd99d5d7c5b6a9bddba6a1c5d9c0b0b2bcc096b3afa2bdbcc4b69287a99dc9afbba585889dbcca94a5b1bdc3bec2c2
+sig title63 9 766d789e6e7b888a6e7e8486807c947b76b9909594778e79828c78727378857b83818f5d617e7c6963468d7b75958e7a6831697c87625e50616d6a687e6a5f5a
+sig title66 9 6d6c759e707788996c8f8a877a7c9b8e859d9095947793878e8775717275897e7b8092615e7e8a6e6040907c7497968767296e7a8b6c6656635d656470655c5c
+sig title69 9 808a967c62829097a279916a767c8893926a8d959577778976878d737183887d4d5c967c768ca095493f8679818078775b4658807960675a666159666b6a5f67
+sig title72 9 b9a0926b6c9697849481897b797e937e887b8b959577827980987a717b90856d5b978a7282a598853e868480857b756447597d866c6559545f55627069635d5e
+sig title75 9 8cac77779991697099ab8176947e6b6da5a3949796777e76977683857d737d719b6e597880726464958f7c7581817778858b9294787161645a867b685a5d5250
+sig title78 9 7a7d9a749e9e959c779d8a80987e88826fb39d9795777a8396b27a8b9a90727a9bb16f7f8a857477a8aa847e827b7e789f7c8585826378729b6c6a7c82756163
+sig title81 9 8074789a8faa8b83807f87838a7f7c80978391969577769075768d7a908a84856f9c8c688f776d6b66aa9b71866675707bb6778a9c8c6a618aac7a7d7e7e6c67
+sig circle 6 90a4a7a16e5a78955d54647c686b897d58595060687c876358635e726f93927567585cc0a0af9962a08388a7a4aea160aca3aeafafb0916cb4adb1b0b098ac80
+sig flash 15 f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5
+sig tofield 1.2 6461527e67503d4b6d5e587d8949484d6c5d6b83804b403f6c6a7d906044424971707d825441434b67888670564c474e8ea79c756b454846aaaf9763584f4345 6 6 8 7
+autoshot shots/auto 10
+waitfor launch timeout 120
+mark launch
+tap CROSS 0.3 3 until !launch timeout 60
+mark started
+# the launcher movie is skipped with START; the title menu follows (Load Game is selected)
+wait 30
+press START 0.3
+waitfor title63,title66,title69,title72,title75,title78,title81 timeout 120
+mark title
+shot shots/01-title.png
+wait 1
+# CROSS loads the save at once (cellSaveData auto-selects the one NPEB01389_000); more presses would open the save menu at the circle
+tap CROSS 0.3 3 until circle timeout 60
+mark loaded
+wait 1
+shot shots/02-loaded.png
+# the circle is beside the house: right to the arch, then right and up (a staircase) until "To Field" shows, CROSS goes out
+stick 255 128 3
+stick 255 60 4
+patrol 2 255 128 128 0 until tofield timeout 90
+press CROSS 0.3
+mark leaving
+wait 4
+mark field
+shot shots/03-field.png
+patrol 3 128 255 255 128 128 0 0 128 until flash timeout 240
+mark battle
+tap CROSS 0.3 2 for 12
+shot shots/04-battle.png
+mark battle12
+tap CROSS 0.3 2 for 12
+mark battle24
+# CROSS closes the result screen; the battle is over well before the end of this
+tap CROSS 0.3 2 for 60
+mark after
+wait 3
+shot shots/05-after-battle.png
+press TRIANGLE 0.3
+wait 3
+shot shots/06-menu.png
+press RIGHT 0.2
+wait 1
+press RIGHT 0.2
+wait 1
+press RIGHT 0.2
+wait 1
+press RIGHT 0.2
+wait 1
+press DOWN 0.2
+wait 1
+press CROSS 0.3
+wait 3
+shot shots/07-system.png
+press CROSS 0.3
+wait 3
+shot shots/08-save.png
+press CROSS 0.3
+wait 6
+shot shots/09-saved.png
+mark saved
+quit

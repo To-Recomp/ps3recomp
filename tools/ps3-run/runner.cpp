@@ -528,6 +528,7 @@ int ps3rt_run_main(int argc, char** argv) {
             rt.script_stick.store(-1);
             break;
           case route::Step::Walk:
+          case route::Step::Patrol:
           case route::Step::Tap:
           case route::Step::WaitFor: {
             // The condition must hold on two polls in a row (0.1 s apart): a frame in the middle of a fade passes through many in-between
@@ -535,20 +536,31 @@ int ps3rt_run_main(int argc, char** argv) {
             const double deadline = now() + st.timeout;
             double next_tap = now();
             int streak = 0;
+            size_t leg = 0;
+            double next_leg = now() + st.every;
             if (st.kind == route::Step::Walk) rt.script_stick.store(st.lx | (st.ly << 8));
+            if (st.kind == route::Step::Patrol) rt.script_stick.store(st.path[0].first | (st.path[0].second << 8));
             while (!done) {
               route::Signature sig;
-              streak = frame_sig(sig) && st.cond.holds(route_script.sigs, sig) ? streak + 1 : 0;
+              streak = !st.fixed && frame_sig(sig) && st.cond.holds(route_script.sigs, sig) ? streak + 1 : 0;
               if (streak >= 2) break;
-              if (now() >= deadline) timed_out(st);  // exits the process: the stick needs no release
+              if (now() >= deadline) {
+                if (st.fixed) break;
+                timed_out(st);
+              }  // exits the process: the stick needs no release
               if (st.kind == route::Step::Tap && now() >= next_tap) {
                 next_tap = now() + st.every;
                 hold(st.digital1, st.digital2, st.seconds);
                 continue;
               }
+              if (st.kind == route::Step::Patrol && now() >= next_leg) {
+                leg = (leg + 1) % st.path.size();
+                next_leg = now() + st.every;
+                rt.script_stick.store(st.path[leg].first | (st.path[leg].second << 8));
+              }
               until(now() + 0.1);
             }
-            if (st.kind == route::Step::Walk) rt.script_stick.store(-1);
+            if (st.kind == route::Step::Walk || st.kind == route::Step::Patrol) rt.script_stick.store(-1);
             break;
           }
           case route::Step::Poke:

@@ -11,8 +11,12 @@
 //   press BTN HOLD                            hold a button for HOLD, release
 //   stick LX LY HOLD                          left stick (0..255) for HOLD, then centred
 //   walk LX LY until [!]A[,B..] timeout SEC   hold the left stick (0..255, 128 = centre) until the frame matches one of the screens (`!`: none of them), then centre it
+//   patrol SEC LX LY [LX LY ..] until [!]A[,B..] timeout SEC
+//                                             like walk, but the stick takes each direction in turn for SEC (the list repeats): a search for something that
+//                                             comes to the player (a field monster) when the way to it is not known
 //   tap BTN HOLD EVERY until [!]A[,B..] timeout SEC
 //                                             press BTN for HOLD every EVERY until the frame matches one of the screens (`!`: none of them)
+//   tap BTN HOLD EVERY for SEC                press BTN for HOLD every EVERY for SEC in all (a battle or a dialog whose end has no screen of its own)
 //   waitfor [!]A[,B..] timeout SEC            wait for the same condition without pressing
 //   poke ADDR VAL [1|2|4]                     write guest memory (TEST STATES ONLY)
 //   shot FILE                                 screenshot
@@ -25,6 +29,7 @@
 #include <array>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "ps3rt/types.hpp"
@@ -61,12 +66,14 @@ struct Condition {
 };
 
 struct Step {
-  enum Kind { At, Wait, Press, Stick, Walk, Tap, WaitFor, Poke, Shot, Mark, AutoShot, Quit } kind = At;
+  enum Kind { At, Wait, Press, Stick, Walk, Patrol, Tap, WaitFor, Poke, Shot, Mark, AutoShot, Quit } kind = At;
   int line = 0;
   double seconds = 0;          // at / wait time; press / stick / tap hold
   double every = 0, timeout = 0;
+  bool fixed = false;          // tap ... for SEC: stops by itself after `timeout`, no condition
   u8 digital1 = 0, digital2 = 0;
   u8 lx = 128, ly = 128;
+  std::vector<std::pair<u8, u8>> path;  // patrol: the stick positions in turn, each held for `every`
   Condition cond;
   u32 addr = 0, val = 0, size = 4;
   std::string text;            // shot file, mark tag

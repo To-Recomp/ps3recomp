@@ -154,13 +154,30 @@ bool parse_script(const std::string& text, Script& out, std::string& err) {
       else if (!parse_condition(ss, out, st.cond, why)) ok = false;
       else if (!(ss >> kw >> st.timeout) || kw != "timeout") why = "walk ... timeout SEC is required", ok = false;
       else st.lx = static_cast<u8>(lx), st.ly = static_cast<u8>(ly);
+    } else if (cmd == "patrol") {
+      std::string tok;
+      st.kind = Step::Patrol;
+      if (!(ss >> st.every) || st.every <= 0) why = "patrol SEC LX LY [LX LY ..] until SCREEN timeout SEC", ok = false;
+      while (ok && (ss >> tok) && tok != "until") {
+        int lx, ly;
+        std::istringstream a(tok);
+        if (!(a >> lx) || !(ss >> ly) || lx < 0 || lx > 255 || ly < 0 || ly > 255) why = "patrol: stick positions are LX LY pairs of 0..255", ok = false;
+        else st.path.emplace_back(static_cast<u8>(lx), static_cast<u8>(ly));
+      }
+      if (ok && (tok != "until" || st.path.empty())) why = "patrol SEC LX LY [LX LY ..] until SCREEN timeout SEC", ok = false;
+      else if (ok && !parse_condition(ss, out, st.cond, why)) ok = false;
+      else if (ok && (!(ss >> tok >> st.timeout) || tok != "timeout")) why = "patrol ... timeout SEC is required", ok = false;
     } else if (cmd == "tap") {
       std::string b, kw;
       st.kind = Step::Tap;
-      if (!(ss >> b >> st.seconds >> st.every >> kw) || kw != "until" || !button_mask(b, st.digital1, st.digital2)) why = "tap BUTTON HOLD EVERY until SCREEN timeout SEC", ok = false;
-      else if (!parse_condition(ss, out, st.cond, why)) ok = false;
+      if (!(ss >> b >> st.seconds >> st.every >> kw) || (kw != "until" && kw != "for") || !button_mask(b, st.digital1, st.digital2))
+        why = "tap BUTTON HOLD EVERY until SCREEN timeout SEC | for SEC", ok = false;
+      else if (kw == "for") {
+        st.fixed = true;
+        if (!(ss >> st.timeout) || st.timeout <= 0) why = "tap BUTTON HOLD EVERY for SEC", ok = false;
+      } else if (!parse_condition(ss, out, st.cond, why)) ok = false;
       else if (!(ss >> kw >> st.timeout) || kw != "timeout") why = "tap ... timeout SEC is required", ok = false;
-      else if (st.every <= st.seconds) why = "tap: EVERY must exceed HOLD (the button must be seen released)", ok = false;
+      if (ok && st.every <= st.seconds) why = "tap: EVERY must exceed HOLD (the button must be seen released)", ok = false;
     } else if (cmd == "waitfor") {
       std::string kw;
       st.kind = Step::WaitFor;

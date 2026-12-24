@@ -68,6 +68,24 @@ int main() {
   CHECK(!parse_script("sig white 3 " + w + "\nwalk 128 300 until white timeout 20\n", wk, err));
   CHECK(!parse_script("sig white 3 " + w + "\nwalk 128 0 until white\n", wk, err));
 
+  // patrol: stick positions in turn
+  Script pt;
+  CHECK(parse_script("sig white 3 " + w + "\npatrol 4 255 128 128 255 until white timeout 90\n", pt, err));
+  CHECK(pt.steps.size() == 1 && pt.steps[0].kind == Step::Patrol && pt.steps[0].every == 4 && pt.steps[0].timeout == 90 && pt.steps[0].path.size() == 2 &&
+        pt.steps[0].path[1].first == 128 && pt.steps[0].path[1].second == 255);
+  CHECK(!parse_script("sig white 3 " + w + "\npatrol 4 until white timeout 9\n", pt, err));
+  CHECK(!parse_script("sig white 3 " + w + "\npatrol 4 255 until white timeout 9\n", pt, err));
+  CHECK(!parse_script("sig white 3 " + w + "\npatrol 4 255 300 until white timeout 9\n", pt, err));
+  CHECK(!parse_script("sig white 3 " + w + "\npatrol 4 255 128 until white\n", pt, err));
+
+  // tap ... for: no screen involved
+  Script fx;
+  CHECK(parse_script("tap CROSS 0.3 2 for 90\n", fx, err));
+  CHECK(fx.steps.size() == 1 && fx.steps[0].kind == Step::Tap && fx.steps[0].fixed && fx.steps[0].timeout == 90 && fx.steps[0].every == 2);
+  CHECK(!parse_script("tap CROSS 0.3 2 for\n", fx, err));
+  CHECK(!parse_script("tap CROSS 0.3 2 for 0\n", fx, err));
+  CHECK(!parse_script("tap CROSS 0.5 0.5 for 9\n", fx, err));
+
   // tolerance 3 around white: a frame 2 off every cell is at distance 2 and matches, one 4 off is at distance 4 and does not
   Script one;
   CHECK(parse_script("sig white 3 " + w + "\nwaitfor white timeout 1\nwaitfor !white timeout 1\n", one, err));

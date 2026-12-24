@@ -5,7 +5,8 @@
 // absolute difference of their cells is at most the signature's tolerance. `mark TAG` prints the signature of the current frame, which is how
 // the `sig` lines of a route are made.
 //
-//   sig NAME TOL HEX128                       define a screen (TOL: max mean abs difference, 0..255)
+//   sig NAME TOL HEX128 [X0 Y0 X1 Y1]         define a screen (TOL: max mean abs difference, 0..255). With a cell rectangle [X0,X1) x [Y0,Y1) of the
+//                                             8x8 grid, only those cells are compared (a HUD, a banner), whatever the rest of the frame shows
 //   at SEC | wait SEC                         wait until the clock reaches SEC | for SEC (flip-seconds with --pad-clock flips, else wall seconds)
 //   press BTN HOLD                            hold a button for HOLD, release
 //   stick LX LY HOLD                          left stick (0..255) for HOLD, then centred
@@ -37,13 +38,18 @@ struct Signature {
 // 8x8 grid of cell means of the luma (0.299 R + 0.587 G + 0.114 B in integers: (77 R + 150 G + 29 B) >> 8) over RGBA pixels, top row first.
 // Cell (cx, cy) covers x in [cx*w/8, (cx+1)*w/8) and y in [cy*h/8, (cy+1)*h/8).
 Signature frame_signature(u32 width, u32 height, const u8* rgba);
-// mean over the 64 cells of |a - b|
-double signature_distance(const Signature& a, const Signature& b);
+// cells [x0, x1) x [y0, y1) of the 8x8 grid
+struct Region {
+  u32 x0 = 0, y0 = 0, x1 = 8, y1 = 8;
+};
+// mean over the cells of the region (default: all 64) of |a - b|
+double signature_distance(const Signature& a, const Signature& b, const Region& r = Region{});
 std::string signature_hex(const Signature& s);
 bool parse_signature_hex(const std::string& hex, Signature& out);
 
 struct NamedSignature {
   Signature sig;
+  Region region;
   double tolerance = 0;
 };
 

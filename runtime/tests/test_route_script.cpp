@@ -80,6 +80,17 @@ int main() {
   // `white,split`: `far` (251 per cell) is 138.5 from `split` ((175 * 32 + 102 * 32) / 64), inside its tolerance of 143
   CHECK(tap.cond.holds(sc.sigs, far) && tap.cond.holds(sc.sigs, near));
 
+  // a cell rectangle limits the comparison: a frame that differs only below row 6 matches a signature on rows 0..5 and not the whole screen
+  Script rg;
+  CHECK(parse_script("sig top 3 " + w + " 0 0 8 6\nsig all 3 " + w + "\nwaitfor top timeout 1\nwaitfor all timeout 1\n", rg, err));
+  Signature hud = white;
+  for (size_t i = 48; i < 64; ++i) hud.cell[i] = 0;
+  CHECK(rg.steps[0].cond.holds(rg.sigs, hud) && !rg.steps[1].cond.holds(rg.sigs, hud));
+  CHECK(signature_distance(hud, white, Region{0, 6, 8, 8}) == 255);
+  CHECK(!parse_script("sig a 3 " + w + " 0 0 9 8\nwaitfor a timeout 1\n", rg, err) && err.find("X0 Y0 X1 Y1") != std::string::npos);
+  CHECK(!parse_script("sig a 3 " + w + " 4 0 4 8\n", rg, err));
+  CHECK(!parse_script("sig a 3 " + w + " 0 0 8\n", rg, err));
+
   // errors name the line
   Script bad;
   CHECK(!parse_script("press CROSS 0.1\nwaitfor nowhere timeout 1\n", bad, err) && err.rfind("line 2:", 0) == 0);

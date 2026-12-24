@@ -24,10 +24,11 @@ Signature frame_signature(u32 w, u32 h, const u8* rgba) {
   return s;
 }
 
-double signature_distance(const Signature& a, const Signature& b) {
-  u32 sum = 0;
-  for (size_t i = 0; i < 64; ++i) sum += static_cast<u32>(std::abs(int(a.cell[i]) - int(b.cell[i])));
-  return sum / 64.0;
+double signature_distance(const Signature& a, const Signature& b, const Region& r) {
+  u32 sum = 0, n = 0;
+  for (u32 cy = r.y0; cy < r.y1; ++cy)
+    for (u32 cx = r.x0; cx < r.x1; ++cx, ++n) sum += static_cast<u32>(std::abs(int(a.cell[cy * 8 + cx]) - int(b.cell[cy * 8 + cx])));
+  return n ? sum / double(n) : 0.0;
 }
 
 std::string signature_hex(const Signature& s) {
@@ -60,7 +61,7 @@ bool Condition::holds(const std::map<std::string, NamedSignature>& sigs, const S
   bool any = false;
   for (const auto& n : names) {
     auto it = sigs.find(n);
-    if (it != sigs.end() && signature_distance(frame, it->second.sig) <= it->second.tolerance) any = true;
+    if (it != sigs.end() && signature_distance(frame, it->second.sig, it->second.region) <= it->second.tolerance) any = true;
   }
   return any != negate;
 }
@@ -124,8 +125,14 @@ bool parse_script(const std::string& text, Script& out, std::string& err) {
     if (cmd == "sig") {
       std::string name, hex;
       NamedSignature ns;
-      if (!(ss >> name >> ns.tolerance >> hex) || !parse_signature_hex(hex, ns.sig)) why = "sig NAME TOL HEX128 (128 hex digits)", ok = false;
-      else out.sigs[name] = ns;
+      if (!(ss >> name >> ns.tolerance >> hex) || !parse_signature_hex(hex, ns.sig)) why = "sig NAME TOL HEX128 [X0 Y0 X1 Y1] (128 hex digits)", ok = false;
+      else if (ss >> ns.region.x0) {
+        // optional cell rectangle [X0, X1) x [Y0, Y1) of the 8x8 grid the distance is measured on
+        if (!(ss >> ns.region.y0 >> ns.region.x1 >> ns.region.y1) || ns.region.x0 >= ns.region.x1 || ns.region.y0 >= ns.region.y1 || ns.region.x1 > 8 ||
+            ns.region.y1 > 8)
+          why = "sig NAME TOL HEX128 X0 Y0 X1 Y1 (cells of the 8x8 grid, X0 < X1 <= 8, Y0 < Y1 <= 8)", ok = false;
+      }
+      if (ok) out.sigs[name] = ns;
       if (ok) continue;
     } else if (cmd == "at" || cmd == "wait") {
       st.kind = cmd == "at" ? Step::At : Step::Wait;

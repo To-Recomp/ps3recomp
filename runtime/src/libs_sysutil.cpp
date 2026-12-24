@@ -309,6 +309,7 @@ u64 cellAudioOutGetNumberOfDevice(Args& a) { return a.u32_(0) == 0 ? 1 : 0; }
 struct MsgDlg {
   std::mutex m;
   bool open = false;
+  ea_t cb = 0, user = 0;  // callback of a dialog without button: called when the game closes or aborts it, as the console does
 };
 MsgDlg g_dlg;
 
@@ -336,6 +337,10 @@ u64 cellMsgDialogOpen2(Args& a) {
     std::lock_guard<std::mutex> lk(g_dlg.m);
     if (g_dlg.open) return R(0x8002b305);  // CELL_MSGDIALOG_ERROR_BUSY?? (not defined in the public header; dialog already open)
     g_dlg.open = button_type == 0;  // a dialog without button stays until closed
+    // A progress dialog (the game installing its data) tells the game that it is gone only through this callback: the install thread of
+    // Symphonia Chronicles waits for it before the title screen can start.
+    g_dlg.cb = button_type == 0 && ((type >> 12) & 3) != 0 ? a.ptr(2) : 0;
+    g_dlg.user = a.ptr(3);
   }
   if (button_type != 0) queue_dialog_callback(a, a.ptr(2), a.ptr(3), button);
   else if (((type >> 12) & 3) == 0) queue_dialog_callback(a, a.ptr(2), a.ptr(3), -1);
@@ -349,17 +354,27 @@ u64 cellMsgDialogOpenErrorCode(Args& a) {
   return R(CELL_OK);
 }
 
+// Closing or aborting a progress dialog reports CELL_MSGDIALOG_BUTTON_NONE (-1) / CELL_MSGDIALOG_BUTTON_ESCAPE (3) to its callback.
+void finish_dialog(Args& a, s32 button) {
+  ea_t cb, user;
+  {
+    std::lock_guard<std::mutex> lk(g_dlg.m);
+    g_dlg.open = false;
+    cb = g_dlg.cb;
+    user = g_dlg.user;
+    g_dlg.cb = 0;
+  }
+  queue_dialog_callback(a, cb, user, button);
+}
+
 u64 cellMsgDialogClose(Args& a) {
-  (void)a;
-  std::lock_guard<std::mutex> lk(g_dlg.m);
-  g_dlg.open = false;
+  finish_dialog(a, -1);
   return R(CELL_OK);
 }
 u64 cellMsgDialogProgressBarInc(Args&) { return R(CELL_OK); }
 u64 cellMsgDialogProgressBarSetMsg(Args&) { return R(CELL_OK); }
-u64 cellMsgDialogAbort(Args&) {
-  std::lock_guard<std::mutex> lk(g_dlg.m);
-  g_dlg.open = false;
+u64 cellMsgDialogAbort(Args& a) {
+  finish_dialog(a, 3);
   return R(CELL_OK);
 }
 

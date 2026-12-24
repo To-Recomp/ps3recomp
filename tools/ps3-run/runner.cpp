@@ -13,10 +13,18 @@
 #include <thread>
 
 #include "ps3rec/elf.hpp"
+#include "ps3rt/audio_capture.hpp"
 #include "ps3rt/frontend.hpp"
 #include "ps3rt/runtime.hpp"
 #include "png_writer.hpp"
 #include "rsx_gpu.hpp"
+
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <timeapi.h>
+#endif
 
 #if defined(PS3RT_SDL)
 #include "sdl_frontend.hpp"
@@ -56,6 +64,9 @@ void usage() {
                "  --trace-syscalls    log every lv2 syscall and its result\n"
                "  --nids <file>       name list for log output (default: config/nids.txt of the source tree when present)\n"
                "  --lang <n>          CELL_SYSUTIL_LANG_* value reported to the game (default 1, English US)\n"
+               "  --audio-wav FILE    record what the audio mixer delivers (32-bit float stereo 48 kHz WAV) and print peak/RMS/non-silent seconds at the end;\n"
+               "                      works with --headless\n"
+               "  --audio-stats       print the audio numbers (peak, RMS, seconds above -60 dBFS) at the end and every 30 s\n"
                "  --stats             print the run report (calls per library function, unresolved imports) on exit and on fatal errors\n"
                "  --exit-after <s>    stop the process after s seconds (bring-up runs)\n");
 }
@@ -216,6 +227,18 @@ bool load_script(const std::string& path, Config& cfg, std::vector<std::pair<dou
 }  // namespace
 
 int ps3rt_run_main(int argc, char** argv) {
+#if defined(_WIN32)
+  // Windows sleeps in 15.6 ms steps by default; the 60 Hz vblank and the 5.3 ms audio blocks are paced with sleeps. Ask for 1 ms, and
+  // (Windows 11) keep that request in force for a process whose window is hidden or minimized, as a headless run is.
+  timeBeginPeriod(1);
+  {
+    PROCESS_POWER_THROTTLING_STATE st{};
+    st.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+    st.ControlMask = PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
+    st.StateMask = 0;
+    SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &st, sizeof st);
+  }
+#endif
   Config cfg;
   cfg.headless = false;
   std::string game;
@@ -225,6 +248,8 @@ int ps3rt_run_main(int argc, char** argv) {
   std::vector<Poke> pokes;
   std::string script_file;
   double time_scale_arg = 1.0, vblank_hz = 0;
+  std::string audio_wav;
+  bool audio_stats = false;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     auto need = [&](const char* name) -> const char* {
@@ -307,6 +332,8 @@ int ps3rt_run_main(int argc, char** argv) {
     else if (a == "--trace-syscalls") cfg.trace_syscalls = true;
     else if (a == "--nids") cfg.nids_file = need("--nids");
     else if (a == "--lang") cfg.language = std::atoi(need("--lang"));
+    else if (a == "--audio-wav") { audio_wav = need("--audio-wav"); audio_stats = true; }
+    else if (a == "--audio-stats") audio_stats = true;
     else if (a == "--stats") stats = cfg.crash_report = true;
     else if (a == "--exit-after") exit_after = std::atof(need("--exit-after"));
     else if (a == "-h" || a == "--help") { usage(); return 0; }
@@ -340,6 +367,7 @@ int ps3rt_run_main(int argc, char** argv) {
 
   if (!script_file.empty() && !load_script(script_file, cfg, screenshots, pokes)) return 2;
   if (time_scale_arg != 1.0) set_time_scale(time_scale_arg);
+  AudioCapture audio_cap;  // before the runtime: the mixer thread may call it until the runtime is gone
   Runtime rt(cfg);
   std::string err;
   if (!rt.init(err)) {
@@ -385,6 +413,13 @@ int ps3rt_run_main(int argc, char** argv) {
       std::fprintf(stderr, "ps3-run: no OpenGL 4.3 context (%s): the run stops at the first RSX use; --null-gpu bypasses the GPU\n", why.c_str());
     }
   }
+  if (audio_stats) {
+    if (!audio_cap.open(audio_wav, err)) {
+      std::fprintf(stderr, "ps3-run: --audio-wav: %s\n", err.c_str());
+      return 2;
+    }
+    frontend_set_audio_tap(rt, [&audio_cap](const float* s, u32 frames) { audio_cap.add(s, frames); });
+  }
   rt.set_modules(ps3gen_modules, ps3gen_module_count);
   rt.set_module_mapper(map_module);
 
@@ -422,9 +457,22 @@ int ps3rt_run_main(int argc, char** argv) {
       while (!done && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(20));
       if (!done) {
         std::fprintf(stderr, "[ps3rt] --exit-after %.1f s reached\n", exit_after);
+        if (audio_stats) {
+          audio_cap.close();
+          std::fprintf(stderr, "[ps3rt] %s\n", audio_cap.summary().c_str());
+        }
         if (stats) std::fprintf(stderr, "\n--- run report ---\n%s", rt.report().c_str());
         std::fflush(stderr);
         std::_Exit(0);
+      }
+    });
+  }
+  std::thread audio_report;
+  if (audio_stats) {
+    audio_report = std::thread([&] {
+      for (int s = 0; !done; ++s) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        if (s % 300 == 299 && !done) std::fprintf(stderr, "[ps3rt] %s\n", audio_cap.summary().c_str());
       }
     });
   }
@@ -513,6 +561,11 @@ int ps3rt_run_main(int argc, char** argv) {
   if (poker.joinable()) poker.join();
   if (sampler.joinable()) sampler.join();
   if (watchdog.joinable()) watchdog.join();
+  if (audio_report.joinable()) audio_report.join();
+  if (audio_stats) {
+    audio_cap.close();
+    std::fprintf(stderr, "[ps3rt] %s\n", audio_cap.summary().c_str());
+  }
   rt.gpu->shutdown();  // before the window goes away
 #if defined(PS3RT_SDL)
   fe.shutdown();

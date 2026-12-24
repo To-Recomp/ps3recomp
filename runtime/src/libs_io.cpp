@@ -217,11 +217,13 @@ void mixer_main() {
     }
     if (any) {
       for (float& v : out) v = std::max(-1.0f, std::min(1.0f, v));
-      AudioSink sink;
+      AudioSink sink, tap;
       {
         std::lock_guard<std::mutex> lk(au.m);
         sink = au.sink;
+        tap = au.tap;
       }
+      if (tap) tap(out.data(), kBlockFrames);
       if (sink) sink(out.data(), kBlockFrames);
     }
   }
@@ -395,6 +397,11 @@ void frontend_set_pad(Runtime& r, int port, const PadState& s) {
 void frontend_set_audio_sink(Runtime& r, AudioSink sink) {
   std::lock_guard<std::mutex> lk(r.libs->audio.m);
   r.libs->audio.sink = std::move(sink);
+}
+
+void frontend_set_audio_tap(Runtime& r, AudioSink tap) {
+  std::lock_guard<std::mutex> lk(r.libs->audio.m);
+  r.libs->audio.tap = std::move(tap);
 }
 
 void register_lib_io(Runtime& r) {

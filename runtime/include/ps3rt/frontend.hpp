@@ -21,6 +21,8 @@ void frontend_set_pad(Runtime& r, int port, const PadState& s);
 // Mixed stereo float samples, 48 kHz interleaved, delivered from the mixer thread every 256 frames while a cellAudio port runs.
 using AudioSink = std::function<void(const float* stereo, u32 frames)>;
 void frontend_set_audio_sink(Runtime& r, AudioSink sink);
+// A second consumer of the same blocks that works without a sink (headless runs, recordings); see audio_capture.hpp.
+void frontend_set_audio_tap(Runtime& r, AudioSink tap);
 
 // cellSysutil events (delivered to the registered callbacks by cellSysutilCheckCallback).
 enum : u64 {

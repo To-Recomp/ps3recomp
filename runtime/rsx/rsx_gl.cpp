@@ -42,12 +42,14 @@ static bool debug_log_shader() {
   return on;
 }
 
-static bool debug_log_draw() {
-  static const bool on = [] {
-    const char* e = std::getenv("PS3RT_RSX_LOG");
-    return e && std::strstr(e, "draw");
-  }();
-  return on;
+// PS3RT_RSX_LOG=draw logs every draw; PS3RT_RSX_LOG=drawframe only the draws of flip number PS3RT_RSX_DUMP_FRAME (a full log slows a run down
+// to a crawl).
+static bool debug_log_draw(u64 frame_epoch) {
+  static const char* e = std::getenv("PS3RT_RSX_LOG");
+  static const bool all = e && std::strstr(e, "draw") && !std::strstr(e, "drawframe");
+  static const bool one = e && std::strstr(e, "drawframe");
+  static const long frame_n = std::getenv("PS3RT_RSX_DUMP_FRAME") ? std::atol(std::getenv("PS3RT_RSX_DUMP_FRAME")) : -1;
+  return all || (one && static_cast<long>(frame_epoch) - 1 == frame_n);
 }
 
 using namespace gl;
@@ -846,7 +848,8 @@ void GlBackend::Impl::apply_state(const RegFile& rf, const SurfaceConfig& sc, co
     gl.glDisable(GL_COLOR_LOGIC_OP);
   }
   // culling
-  if (rf.get(NV4097_SET_CULL_FACE_ENABLE) & 1) {
+  static const bool no_cull = std::getenv("PS3RT_RSX_NOCULL") != nullptr;  // debugging aid: never cull
+  if ((rf.get(NV4097_SET_CULL_FACE_ENABLE) & 1) && !no_cull) {
     gl.glEnable(GL_CULL_FACE);
     const u32 cf = rf.get(NV4097_SET_CULL_FACE);
     gl.glCullFace(cf == GL_FRONT || cf == GL_FRONT_AND_BACK ? cf : GL_BACK);
@@ -1177,7 +1180,7 @@ bool GlBackend::draw(const RegFile& rf, const DrawBatch& b, u32 vp_generation, s
     gl.glDrawArrays(hp.gl_mode, 0, static_cast<GLsizei>(b.vertex_count));
   }
   sec.mark(-1);
-  if (debug_log_draw()) {
+  if (debug_log_draw(frame_epoch_)) {
     char line[1400];
     int n = std::snprintf(line, sizeof line, "[rsx draw #%llu] prim=%u n=%u%s rt=", static_cast<unsigned long long>(d.draws), b.prim, b.vertex_count, b.indexed ? " idx" : "");
     for (int i = 0; i < 4; ++i)
@@ -1195,6 +1198,17 @@ bool GlBackend::draw(const RegFile& rf, const DrawBatch& b, u32 vp_generation, s
         n += std::snprintf(line + n, sizeof line - n, "tex%u[%s fmt 0x%X %ux%u loc %u @0x%X pitch %u remap 0x%X] ", i, tex[i].enabled ? "on" : "OFF", tex[i].format, tex[i].width,
                            tex[i].height, tex[i].location, tex[i].offset, tex[i].pitch, tex[i].remap);
     std::fprintf(stderr, "%s\n", line);
+    static const bool verts = [] {
+      const char* e = std::getenv("PS3RT_RSX_LOG");
+      return e && std::strstr(e, "verts");
+    }();
+    if (verts) {  // PS3RT_RSX_LOG=drawframe,verts: the index list (-1 = restart) and attribute 0 of every vertex, as the vertex program receives them
+      std::string v = "[rsx draw indices]";
+      for (u32 i : b.indices) v += i == DrawBatch::kRestart ? " R" : " " + std::to_string(i);
+      std::fprintf(stderr, "%s\n", v.c_str());
+      for (u32 i = 0; i < b.vertex_count && b.attr[0].array && (i + 1) * 4 <= b.attr[0].data.size(); ++i)
+        std::fprintf(stderr, "[rsx draw v%u] %g %g %g %g\n", i, b.attr[0].data[i * 4], b.attr[0].data[i * 4 + 1], b.attr[0].data[i * 4 + 2], b.attr[0].data[i * 4 + 3]);
+    }
   }
   ++d.draws;
   {  // PS3RT_RSX_DUMP_FRAME=<n> with PS3RT_RSX_DUMP=<dir>: every colour surface after each draw of flip number n
@@ -1204,6 +1218,24 @@ bool GlBackend::draw(const RegFile& rf, const DrawBatch& b, u32 vp_generation, s
       char tag[64];
       std::snprintf(tag, sizeof tag, "draw%06llu", static_cast<unsigned long long>(d.draws));
       dump_surfaces(dir, tag);
+      // the 2D textures the draw samples, once each (PNG, level 0, as the host sees them after decoding)
+      for (u32 u = 0; u < 16; ++u) {
+        if (!(fs.info.tex_used & (1u << u)) || !tex[u].enabled || tex[u].dim != 2 || tex[u].cube || d.surface_for_texture(tex[u])) continue;
+        char name[256];
+        std::snprintf(name, sizeof name, "%s/tex_%u_%X_%ux%u.png", dir, tex[u].location, tex[u].offset, tex[u].width, tex[u].height);
+        if (FILE* have = std::fopen(name, "rb")) { std::fclose(have); continue; }
+        std::string terr;
+        TexEntry* e = d.get_texture(tex[u], terr);
+        if (!e || e->target != GL_TEXTURE_2D) continue;
+        FramePixels f;
+        f.width = tex[u].width;
+        f.height = tex[u].height;
+        f.rgba.resize(static_cast<size_t>(f.width) * f.height * 4);
+        d.gl.glBindTexture(GL_TEXTURE_2D, e->tex);
+        d.gl.glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        d.gl.glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, f.rgba.data());
+        write_png(name, f.width, f.height, f.rgba.data(), terr);
+      }
     }
   }
   return true;

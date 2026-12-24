@@ -1,0 +1,1140 @@
+# Tales of Symphonia Chronicles (PS3, NPEB01389), fresh user data: launcher -> Symphonia -> New Game -> "Not right now" -> the intro and the
+# walk to the Memory Circle of Iselia, where CROSS opens the save screen (cellSaveData). Times are flip-seconds (--pad-clock flips, 60 flips = 1 s of
+# game time); written for --time-scale 4. The shots are relative: ps3-run puts them under the run's working folder (scripts/deploy-windows.sh).
+# Run: ps3-run <PS3_GAME> --headless --pad-clock flips --time-scale 4 --script this-file --exit-after 3000
+at 13
+press START 0.3        # title screen
+at 17
+press CROSS 0.3        # menu: Symphonia
+at 21
+press CROSS 0.3
+at 25
+press CROSS 0.3
+at 41
+press START 0.3        # skip launcher movie
+at 44
+press START 0.3
+at 99
+press CROSS 0.3        # New Game
+at 113
+press START 0.3
+at 117
+press START 0.3
+at 121
+press START 0.3
+at 128
+press DOWN 0.1         # Not right now
+at 134
+press CROSS 0.3
+at 250.00
+press CROSS 0.15
+at 255.00
+press CROSS 0.15
+at 260.00
+press CROSS 0.15
+at 265.00
+press CROSS 0.15
+at 270.00
+press CROSS 0.15
+at 275.00
+press CROSS 0.15
+at 280.00
+press CROSS 0.15
+at 285.00
+press CROSS 0.15
+at 290.00
+press CROSS 0.15
+at 295.00
+press CROSS 0.15
+at 300.00
+press CROSS 0.15
+at 305.00
+press CROSS 0.15
+at 310.00
+press CROSS 0.15
+at 315.00
+press CROSS 0.15
+at 320.00
+press CROSS 0.15
+at 325.00
+press CROSS 0.15
+at 330.00
+press CROSS 0.15
+at 335.00
+press CROSS 0.15
+at 340.00
+press CROSS 0.15
+at 345.00
+press CROSS 0.15
+at 350.00
+press CROSS 0.15
+at 355.00
+press CROSS 0.15
+at 360.00
+press CROSS 0.15
+at 365.00
+press CROSS 0.15
+at 370.00
+press CROSS 0.15
+at 375.00
+press CROSS 0.15
+at 380.00
+press CROSS 0.15
+at 385.00
+press CROSS 0.15
+at 390.00
+press CROSS 0.15
+at 395.00
+press CROSS 0.15
+at 400.00
+press CROSS 0.15
+at 405.00
+press CROSS 0.15
+at 410.00
+press CROSS 0.15
+at 415.00
+press CROSS 0.15
+at 420.00
+press CROSS 0.15
+at 425.00
+press CROSS 0.15
+at 430.00
+press CROSS 0.15
+at 435.00
+press CROSS 0.15
+at 440.00
+press CROSS 0.15
+at 445.00
+press CROSS 0.15
+at 450.00
+press CROSS 0.15
+at 455.00
+press CROSS 0.15
+at 460.00
+press CROSS 0.15
+at 465.00
+press CROSS 0.15
+at 470.00
+press CROSS 0.15
+at 475.00
+press CROSS 0.15
+at 480.00
+press CROSS 0.15
+at 485.00
+press CROSS 0.15
+at 490.00
+press CROSS 0.15
+at 495.00
+press CROSS 0.15
+at 500.00
+press CROSS 0.15
+at 505.00
+press CROSS 0.15
+at 510.00
+press CROSS 0.15
+at 515.00
+press CROSS 0.15
+at 520.00
+press CROSS 0.15
+at 525.00
+press CROSS 0.15
+at 530.00
+press CROSS 0.15
+at 535.00
+press CROSS 0.15
+at 540.00
+press CROSS 0.15
+at 545.00
+press CROSS 0.15
+at 550.00
+press CROSS 0.15
+at 555.00
+press CROSS 0.15
+at 560.00
+press CROSS 0.15
+at 565.00
+press CROSS 0.15
+at 570.00
+press CROSS 0.15
+at 575.00
+press CROSS 0.15
+at 580.00
+press CROSS 0.15
+at 585.00
+press CROSS 0.15
+at 590.00
+press CROSS 0.15
+at 595.00
+press CROSS 0.15
+at 600.00
+press CROSS 0.15
+at 605.00
+press CROSS 0.15
+at 610.00
+press CROSS 0.15
+at 615.00
+press CROSS 0.15
+at 620.00
+press CROSS 0.15
+at 625.00
+press CROSS 0.15
+at 630.00
+press CROSS 0.15
+at 635.00
+press CROSS 0.15
+at 640.00
+press CROSS 0.15
+at 645.00
+press CROSS 0.15
+at 650.00
+press CROSS 0.15
+at 655.00
+press CROSS 0.15
+at 660.00
+press CROSS 0.15
+at 665.00
+press CROSS 0.15
+at 670.00
+press CROSS 0.15
+at 675.00
+press CROSS 0.15
+at 680.00
+press CROSS 0.15
+at 685.00
+press CROSS 0.15
+at 690.00
+press CROSS 0.15
+at 695.00
+press CROSS 0.15
+at 700.00
+press CROSS 0.15
+at 705.00
+press CROSS 0.15
+at 710.00
+press CROSS 0.15
+at 715.00
+press CROSS 0.15
+at 720.00
+press CROSS 0.15
+at 725.00
+press CROSS 0.15
+at 730.00
+press CROSS 0.15
+at 735.00
+press CROSS 0.15
+at 740.00
+press CROSS 0.15
+at 745.00
+press CROSS 0.15
+at 750.00
+press CROSS 0.15
+at 755.00
+press CROSS 0.15
+at 760.00
+press CROSS 0.15
+at 765.00
+press CROSS 0.15
+at 770.00
+press CROSS 0.15
+at 775.00
+press CROSS 0.15
+at 780.00
+press CROSS 0.15
+at 785.00
+press CROSS 0.15
+at 790.00
+press CROSS 0.15
+at 795.00
+press CROSS 0.15
+at 800.00
+press CROSS 0.15
+at 805.00
+press CROSS 0.15
+at 810.00
+press CROSS 0.15
+at 815.00
+press CROSS 0.15
+at 820.00
+press CROSS 0.15
+at 825.00
+press CROSS 0.15
+at 830.00
+press CROSS 0.15
+at 835.00
+press CROSS 0.15
+at 840.00
+press CROSS 0.15
+at 845.00
+press CROSS 0.15
+at 850.00
+press CROSS 0.15
+at 855.00
+press CROSS 0.15
+at 860.00
+press CROSS 0.15
+at 865.00
+press CROSS 0.15
+at 870.00
+press CROSS 0.15
+at 875.00
+press CROSS 0.15
+at 880.00
+press CROSS 0.15
+at 885.00
+press CROSS 0.15
+at 890.00
+press CROSS 0.15
+at 895.00
+press CROSS 0.15
+at 900.00
+press CROSS 0.15
+at 905.00
+press CROSS 0.15
+at 910.00
+press CROSS 0.15
+at 915.00
+press CROSS 0.15
+at 920.00
+press CROSS 0.15
+at 925.00
+press CROSS 0.15
+at 930.00
+press CROSS 0.15
+at 935.00
+press CROSS 0.15
+at 940.00
+press CROSS 0.15
+at 945.00
+press CROSS 0.15
+at 950.00
+press CROSS 0.15
+at 955.00
+press CROSS 0.15
+at 960.00
+press CROSS 0.15
+at 965.00
+press CROSS 0.15
+at 970.00
+press CROSS 0.15
+at 975.00
+press CROSS 0.15
+at 980.00
+press CROSS 0.15
+at 985.00
+press CROSS 0.15
+at 990.00
+press CROSS 0.15
+at 995.00
+press CROSS 0.15
+at 1000.00
+press CROSS 0.15
+at 1005.00
+press CROSS 0.15
+at 1010.00
+press CROSS 0.15
+at 1015.00
+press CROSS 0.15
+at 1020.00
+press CROSS 0.15
+at 1025.00
+press CROSS 0.15
+at 1030.00
+press CROSS 0.15
+at 1035.00
+press CROSS 0.15
+at 1040.00
+press CROSS 0.15
+at 1045.00
+press CROSS 0.15
+at 1050.00
+press CROSS 0.15
+at 1055.00
+press CROSS 0.15
+at 1060.00
+press CROSS 0.15
+at 1065.00
+press CROSS 0.15
+at 1070.00
+press CROSS 0.15
+at 1075.00
+press CROSS 0.15
+at 1080.00
+press CROSS 0.15
+at 1085.00
+press CROSS 0.15
+at 1090.00
+press CROSS 0.15
+at 1095.00
+press CROSS 0.15
+at 1100.00
+press CROSS 0.15
+at 1105.00
+press CROSS 0.15
+at 1110.00
+press CROSS 0.15
+at 1115.00
+press CROSS 0.15
+at 1120.00
+press CROSS 0.15
+at 1125.00
+press CROSS 0.15
+at 1130.00
+press CROSS 0.15
+at 1135.00
+press CROSS 0.15
+at 1140.00
+press CROSS 0.15
+at 1145.00
+press CROSS 0.15
+at 1150.00
+press CROSS 0.15
+at 1155.00
+press CROSS 0.15
+at 1160.00
+press CROSS 0.15
+at 1165.00
+press CROSS 0.15
+at 1170.00
+press CROSS 0.15
+at 1175.00
+press CROSS 0.15
+at 1180.00
+press CROSS 0.15
+at 1185.00
+press CROSS 0.15
+at 1190.00
+press CROSS 0.15
+at 1195.00
+press CROSS 0.15
+at 1200.00
+press CROSS 0.15
+at 1205.00
+press CROSS 0.15
+at 1210.00
+press CROSS 0.15
+at 1215.00
+press CROSS 0.15
+at 1220.00
+press CROSS 0.15
+at 1225.00
+press CROSS 0.15
+at 1230.00
+press CROSS 0.15
+at 1235.00
+press CROSS 0.15
+at 1240.00
+press CROSS 0.15
+at 1245.00
+press CROSS 0.15
+at 1250.00
+press CROSS 0.15
+at 1255.00
+press CROSS 0.15
+at 1260.00
+press CROSS 0.15
+at 1265.00
+press CROSS 0.15
+at 1270.00
+press CROSS 0.15
+at 1275.00
+press CROSS 0.15
+at 1280.00
+press CROSS 0.15
+at 1285.000
+press CROSS 0.333
+at 1293.333
+press CROSS 0.167
+at 1312.167
+press CROSS 0.100
+at 1313.167
+press CROSS 0.100
+at 1314.167
+press CROSS 0.100
+at 1315.167
+press CROSS 0.100
+at 1316.167
+press CROSS 0.100
+at 1317.167
+press CROSS 0.100
+at 1318.167
+press CROSS 0.100
+at 1319.167
+press CROSS 0.100
+at 1320.167
+press CROSS 0.100
+at 1321.167
+press CROSS 0.100
+at 1322.167
+press CROSS 0.100
+at 1323.167
+press CROSS 0.100
+at 1324.167
+press CROSS 0.100
+at 1325.167
+press CROSS 0.100
+at 1326.167
+press CROSS 0.100
+at 1327.167
+press CROSS 0.100
+at 1328.167
+press CROSS 0.100
+at 1329.167
+press CROSS 0.100
+at 1330.167
+press CROSS 0.100
+at 1331.167
+press CROSS 0.100
+at 1332.167
+press CROSS 0.100
+at 1333.167
+press CROSS 0.100
+at 1334.167
+press CROSS 0.100
+at 1335.167
+press CROSS 0.100
+at 1336.167
+press CROSS 0.100
+at 1337.167
+press CROSS 0.100
+at 1338.167
+press CROSS 0.100
+at 1339.167
+press CROSS 0.100
+at 1340.167
+press CROSS 0.100
+at 1341.167
+press CROSS 0.100
+at 1342.167
+press CROSS 0.100
+at 1343.167
+press CROSS 0.100
+at 1344.167
+press CROSS 0.100
+at 1345.167
+press CROSS 0.100
+at 1346.167
+press CROSS 0.100
+at 1347.167
+press CROSS 0.100
+at 1348.167
+press CROSS 0.100
+at 1349.167
+press CROSS 0.100
+at 1350.167
+press CROSS 0.100
+at 1351.167
+press CROSS 0.100
+at 1352.167
+press CROSS 0.100
+at 1353.167
+press CROSS 0.100
+at 1354.167
+press CROSS 0.100
+at 1355.167
+press CROSS 0.100
+at 1356.167
+press CROSS 0.100
+at 1357.167
+press CROSS 0.100
+at 1358.167
+press CROSS 0.100
+at 1359.167
+press CROSS 0.100
+at 1360.167
+press CROSS 0.100
+at 1361.167
+press CROSS 0.100
+at 1362.167
+press CROSS 0.100
+at 1363.167
+press CROSS 0.100
+at 1364.167
+press CROSS 0.100
+at 1365.167
+press CROSS 0.100
+at 1366.167
+press CROSS 0.100
+at 1367.167
+press CROSS 0.100
+at 1368.167
+press CROSS 0.100
+at 1369.167
+press CROSS 0.100
+at 1370.167
+press CROSS 0.100
+at 1371.167
+press CROSS 0.100
+at 1372.167
+press CROSS 0.100
+at 1373.167
+press CROSS 0.100
+at 1374.167
+press CROSS 0.100
+at 1375.167
+press CROSS 0.100
+at 1376.167
+press CROSS 0.100
+at 1377.167
+press CROSS 0.100
+at 1378.167
+press CROSS 0.100
+at 1379.167
+press CROSS 0.100
+at 1380.167
+press CROSS 0.100
+at 1381.167
+press CROSS 0.100
+at 1382.167
+press CROSS 0.100
+at 1383.167
+press CROSS 0.100
+at 1384.167
+press CROSS 0.100
+at 1385.167
+press CROSS 0.100
+at 1386.167
+press CROSS 0.100
+at 1387.167
+press CROSS 0.100
+at 1388.167
+press CROSS 0.100
+at 1389.167
+press CROSS 0.100
+at 1390.167
+press CROSS 0.100
+at 1391.167
+press CROSS 0.100
+at 1392.167
+press CROSS 0.100
+at 1393.167
+press CROSS 0.100
+at 1394.167
+press CROSS 0.100
+at 1395.167
+press CROSS 0.100
+at 1396.167
+press CROSS 0.100
+at 1397.167
+press CROSS 0.100
+at 1398.167
+press CROSS 0.100
+at 1399.167
+press CROSS 0.100
+at 1400.167
+press CROSS 0.100
+at 1401.167
+press CROSS 0.100
+at 1402.167
+press CROSS 0.100
+at 1403.167
+press CROSS 0.100
+at 1404.167
+press CROSS 0.100
+at 1405.167
+press CROSS 0.100
+at 1406.167
+press CROSS 0.100
+at 1407.167
+press CROSS 0.100
+at 1408.167
+press CROSS 0.100
+at 1409.167
+press CROSS 0.100
+at 1410.167
+press CROSS 0.100
+at 1411.167
+press CROSS 0.100
+at 1412.167
+press CROSS 0.100
+at 1413.167
+press CROSS 0.100
+at 1414.167
+press CROSS 0.100
+at 1415.167
+press CROSS 0.100
+at 1416.167
+press CROSS 0.100
+at 1417.167
+press CROSS 0.100
+at 1418.167
+press CROSS 0.100
+at 1419.167
+press CROSS 0.100
+at 1420.167
+press CROSS 0.100
+at 1421.167
+press CROSS 0.100
+at 1422.167
+press CROSS 0.100
+at 1423.167
+press CROSS 0.100
+at 1424.167
+press CROSS 0.100
+at 1425.167
+press CROSS 0.100
+at 1426.167
+press CROSS 0.100
+at 1427.167
+press CROSS 0.100
+at 1428.167
+press CROSS 0.100
+at 1429.167
+press CROSS 0.100
+at 1430.167
+press CROSS 0.100
+at 1431.167
+press CROSS 0.100
+at 1432.167
+press CROSS 0.100
+at 1433.167
+press CROSS 0.100
+at 1434.167
+press CROSS 0.100
+at 1435.167
+press CROSS 0.100
+at 1436.167
+press CROSS 0.100
+at 1437.167
+press CROSS 0.100
+at 1438.167
+press CROSS 0.100
+at 1439.167
+press CROSS 0.100
+at 1441.667
+stick 1 128 8.333
+at 1450.167
+stick 1 255 4.167
+at 1454.500
+stick 1 128 5.000
+at 1459.667
+stick 1 1 4.167
+at 1465.000
+press CROSS 0.100
+at 1466.333
+press CROSS 0.100
+at 1467.667
+press CROSS 0.100
+at 1469.000
+press CROSS 0.100
+at 1470.333
+press CROSS 0.100
+at 1471.667
+press CROSS 0.100
+at 1473.000
+press CROSS 0.100
+at 1474.333
+press CROSS 0.100
+at 1475.667
+press CROSS 0.100
+at 1477.000
+press CROSS 0.100
+at 1478.333
+press CROSS 0.100
+at 1479.667
+press CROSS 0.100
+at 1481.000
+press CROSS 0.100
+at 1482.333
+press CROSS 0.100
+at 1483.667
+press CROSS 0.100
+at 1485.000
+press CROSS 0.100
+at 1486.333
+press CROSS 0.100
+at 1487.667
+press CROSS 0.100
+at 1489.000
+press CROSS 0.100
+at 1490.333
+press CROSS 0.100
+at 1491.667
+press CROSS 0.100
+at 1493.000
+press CROSS 0.100
+at 1494.333
+press CROSS 0.100
+at 1495.667
+press CROSS 0.100
+at 1497.000
+press CROSS 0.100
+at 1500.000
+press SELECT 0.133
+at 1502.333
+press CROSS 0.100
+at 1503.667
+press CROSS 0.100
+at 1505.000
+press CROSS 0.100
+at 1506.333
+press CROSS 0.100
+at 1507.667
+press CROSS 0.100
+at 1509.000
+press CROSS 0.100
+at 1510.333
+press CROSS 0.100
+at 1511.667
+press CROSS 0.100
+at 1513.000
+press CROSS 0.100
+at 1520.167
+stick 1 1 5.000
+at 1525.333
+stick 1 128 3.333
+at 1530.000
+stick 128 1 8.333
+at 1538.667
+stick 1 1 5.000
+at 1544.000
+stick 128 1 8.333
+at 1553.333
+stick 1 1 3.333
+at 1557.000
+stick 128 1 5.000
+at 1562.333
+stick 1 128 5.000
+at 1567.667
+stick 128 255 5.000
+at 1571.667
+press CROSS 0.100
+at 1572.833
+press CROSS 0.100
+at 1574.000
+press CROSS 0.100
+at 1575.167
+press CROSS 0.100
+at 1576.333
+press CROSS 0.100
+at 1577.500
+press CROSS 0.100
+at 1578.667
+press CROSS 0.100
+at 1579.833
+press CROSS 0.100
+at 1581.000
+press CROSS 0.100
+at 1582.167
+press CROSS 0.100
+at 1583.333
+press CROSS 0.100
+at 1584.500
+press CROSS 0.100
+at 1585.667
+press CROSS 0.100
+at 1586.833
+press CROSS 0.100
+at 1588.000
+press CROSS 0.100
+at 1589.167
+press CROSS 0.100
+at 1590.333
+press CROSS 0.100
+at 1591.500
+press CROSS 0.100
+at 1601.667
+stick 1 113 0.500
+at 1603.333
+stick 255 1 0.367
+at 1604.167
+stick 166 1 0.250
+at 1605.000
+stick 128 1 0.250
+at 1608.333
+press CROSS 0.133
+at 1609.667
+press CROSS 0.133
+at 1611.000
+press CROSS 0.133
+at 1612.333
+press CROSS 0.133
+at 1613.667
+press CROSS 0.133
+at 1615.000
+press CROSS 0.133
+at 1616.333
+press CROSS 0.133
+at 1617.667
+press CROSS 0.133
+at 1619.000
+press CROSS 0.133
+at 1620.333
+press CROSS 0.133
+at 1621.667
+press CROSS 0.133
+at 1623.000
+press CROSS 0.133
+at 1624.333
+press CROSS 0.133
+at 1625.667
+press CROSS 0.133
+at 1627.000
+press CROSS 0.133
+at 1628.333
+press CROSS 0.133
+at 1629.667
+press CROSS 0.133
+at 1631.000
+press CROSS 0.133
+at 1632.333
+press CROSS 0.133
+at 1633.667
+press CROSS 0.133
+at 1635.000
+press CROSS 0.133
+at 1636.333
+press CROSS 0.133
+at 1637.667
+press CROSS 0.133
+at 1639.000
+press CROSS 0.133
+at 1640.333
+press CROSS 0.133
+at 1641.667
+press CROSS 0.133
+at 1643.000
+press CROSS 0.133
+at 1644.333
+press CROSS 0.133
+at 1645.667
+press CROSS 0.133
+at 1647.000
+press CROSS 0.133
+at 1648.333
+press CROSS 0.133
+at 1649.667
+press CROSS 0.133
+at 1651.000
+press CROSS 0.133
+at 1652.333
+press CROSS 0.133
+at 1653.667
+press CROSS 0.133
+at 1655.000
+press CROSS 0.133
+at 1656.333
+press CROSS 0.133
+at 1657.667
+press CROSS 0.133
+at 1659.000
+press CROSS 0.133
+at 1673.333
+stick 1 147 0.467
+at 1675.000
+press CROSS 0.133
+at 1678.333
+press START 0.133
+at 1681.667
+press CROSS 0.133
+at 1686.667
+press CROSS 0.133
+at 1700
+stick 255 128 4
+at 1706
+stick 128 0 4
+at 1722.0
+press CROSS 0.15
+at 1723.5
+press CROSS 0.15
+at 1725.0
+press CROSS 0.15
+at 1726.5
+press CROSS 0.15
+at 1728.0
+press CROSS 0.15
+at 1729.5
+press CROSS 0.15
+at 1731.0
+press CROSS 0.15
+at 1732.5
+press CROSS 0.15
+at 1734.0
+press CROSS 0.15
+at 1735.5
+press CROSS 0.15
+at 1737.0
+press CROSS 0.15
+at 1738.5
+press CROSS 0.15
+at 1740.0
+press CROSS 0.15
+at 1741.5
+press CROSS 0.15
+at 1743.0
+press CROSS 0.15
+at 1744.5
+press CROSS 0.15
+at 1746.0
+press CROSS 0.15
+at 1747.5
+press CROSS 0.15
+at 1749.0
+press CROSS 0.15
+at 1750.5
+press CROSS 0.15
+at 1752.0
+press CROSS 0.15
+at 1753.5
+press CROSS 0.15
+at 1755.0
+press CROSS 0.15
+at 1756.5
+press CROSS 0.15
+at 1758.0
+press CROSS 0.15
+at 1759.5
+press CROSS 0.15
+at 1761.0
+press CROSS 0.15
+at 1762.5
+press CROSS 0.15
+at 1764.0
+press CROSS 0.15
+at 1765.5
+press CROSS 0.15
+at 1767.0
+press CROSS 0.15
+at 1768.5
+press CROSS 0.15
+at 1770.0
+press CROSS 0.15
+at 1771.5
+press CROSS 0.15
+at 1773.0
+press CROSS 0.15
+at 1774.5
+press CROSS 0.15
+at 1776.0
+press CROSS 0.15
+at 1777.5
+press CROSS 0.15
+at 1779.0
+press CROSS 0.15
+at 1780.5
+press CROSS 0.15
+at 1782.0
+press CROSS 0.15
+at 1783.5
+press CROSS 0.15
+at 1785.0
+press CROSS 0.15
+at 1786.5
+press CROSS 0.15
+at 1788.0
+press CROSS 0.15
+at 1789.5
+press CROSS 0.15
+at 1791.0
+press CROSS 0.15
+at 1792.5
+press CROSS 0.15
+at 1794.0
+press CROSS 0.15
+at 1795.5
+press CROSS 0.15
+at 1797.0
+press CROSS 0.15
+at 1798.5
+press CROSS 0.15
+at 1800.0
+press CROSS 0.15
+at 1801.5
+press CROSS 0.15
+at 1803.0
+press CROSS 0.15
+at 1804.5
+press CROSS 0.15
+at 1812
+stick 0 128 2
+at 1816
+stick 30 200 1
+at 1819
+press CROSS 0.15
+at 1824
+press CROSS 0.15
+at 1828
+press CROSS 0.15
+at 1808
+shot shots/C_1808.png
+at 1809
+shot shots/C_1809.png
+at 1810
+shot shots/C_1810.png
+at 1811
+shot shots/C_1811.png
+at 1812
+shot shots/C_1812.png
+at 1813
+shot shots/C_1813.png
+at 1814
+shot shots/C_1814.png
+at 1815
+shot shots/C_1815.png
+at 1816
+shot shots/C_1816.png
+at 1817
+shot shots/C_1817.png
+at 1818
+shot shots/C_1818.png
+at 1819
+shot shots/C_1819.png
+at 1820
+shot shots/C_1820.png
+at 1821
+shot shots/C_1821.png
+at 1822
+shot shots/C_1822.png
+at 1823
+shot shots/C_1823.png
+at 1824
+shot shots/C_1824.png
+at 1825
+shot shots/C_1825.png
+at 1826
+shot shots/C_1826.png
+at 1827
+shot shots/C_1827.png
+at 1828
+shot shots/C_1828.png
+at 1829
+shot shots/C_1829.png
+at 1830
+shot shots/C_1830.png
+at 1831
+shot shots/C_1831.png
+at 1832
+shot shots/C_1832.png
+at 1833
+shot shots/C_1833.png
+at 1834
+shot shots/C_1834.png
+at 1835
+shot shots/C_1835.png
+at 1836
+shot shots/C_1836.png
+at 1837
+shot shots/C_1837.png
+at 1838
+shot shots/C_1838.png
+at 1839
+shot shots/C_1839.png
+at 1840
+shot shots/C_1840.png
+at 1841
+shot shots/C_1841.png
+at 1842
+shot shots/C_1842.png
+at 1843
+shot shots/C_1843.png
+at 1844
+shot shots/C_1844.png
+at 1845
+shot shots/C_1845.png
+at 60
+shot shots/title_60.png
+at 80
+shot shots/title_80.png
+at 100
+shot shots/title_100.png
+at 110
+shot shots/title_110.png

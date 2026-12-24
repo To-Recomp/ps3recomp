@@ -174,6 +174,26 @@ int main() {
     t.hle(x, "cellSysutilCheckCallback");
     CHECK_EQ(g_dialog_calls.calls.size(), 1u);
     CHECK(g_dialog_calls.calls[0] == (std::vector<u64>{1, 0x77}));
+
+    // a progress dialog (type 0x1000: no button, one bar) reports to its callback only when the game closes it: the install thread of a game
+    // waits for that report; Abort reports CELL_MSGDIALOG_BUTTON_ESCAPE (3)
+    g_dialog_calls.calls.clear();
+    CHECK_EQ(static_cast<u32>(t.hle(x, "cellMsgDialogOpen2", 0x1000, t.str("Installing"), dcb, 0x55, 0)), 0u);
+    t.hle(x, "cellMsgDialogProgressBarInc", 0, 50);
+    t.hle(x, "cellSysutilCheckCallback");
+    CHECK(g_dialog_calls.calls.empty());  // still open
+    CHECK_EQ(static_cast<u32>(t.hle(x, "cellMsgDialogClose", 0)), 0u);
+    t.hle(x, "cellSysutilCheckCallback");
+    CHECK_EQ(g_dialog_calls.calls.size(), 1u);
+    CHECK(g_dialog_calls.calls[0] == (std::vector<u64>{0xFFFFFFFFFFFFFFFFull, 0x55}));
+    t.hle(x, "cellMsgDialogClose", 0);  // closing twice reports once
+    t.hle(x, "cellSysutilCheckCallback");
+    CHECK_EQ(g_dialog_calls.calls.size(), 1u);
+    CHECK_EQ(static_cast<u32>(t.hle(x, "cellMsgDialogOpen2", 0x1000, t.str("Installing"), dcb, 0x56, 0)), 0u);
+    t.hle(x, "cellMsgDialogAbort");
+    t.hle(x, "cellSysutilCheckCallback");
+    CHECK_EQ(g_dialog_calls.calls.size(), 2u);
+    CHECK(g_dialog_calls.calls[1] == (std::vector<u64>{3, 0x56}));
   }
 
   // ---- cellGame ----

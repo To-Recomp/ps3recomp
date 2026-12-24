@@ -136,6 +136,7 @@ struct Runtime::Libs {
     bool initialised = false;
     AudioPort ports[8];
     AudioSink sink;
+    AudioSink tap;  // sees every mixed block too, with or without a sink (--audio-wav)
     std::thread mixer;
     std::atomic<bool> stop{false};
   } audio;

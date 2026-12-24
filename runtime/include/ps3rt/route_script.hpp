@@ -9,12 +9,15 @@
 //   at SEC | wait SEC                         wait until the clock reaches SEC | for SEC (flip-seconds with --pad-clock flips, else wall seconds)
 //   press BTN HOLD                            hold a button for HOLD, release
 //   stick LX LY HOLD                          left stick (0..255) for HOLD, then centred
+//   walk LX LY until [!]A[,B..] timeout SEC   hold the left stick (0..255, 128 = centre) until the frame matches one of the screens (`!`: none of them), then centre it
 //   tap BTN HOLD EVERY until [!]A[,B..] timeout SEC
 //                                             press BTN for HOLD every EVERY until the frame matches one of the screens (`!`: none of them)
 //   waitfor [!]A[,B..] timeout SEC            wait for the same condition without pressing
 //   poke ADDR VAL [1|2|4]                     write guest memory (TEST STATES ONLY)
 //   shot FILE                                 screenshot
-//   mark TAG                                  log the signature of the current frame
+//   mark TAG                                  log the signature of the current frame, with the wall-clock time and the frames presented so far
+//                                             (frames per wall-clock second between two marks is the speed of the scene between them)
+//   quit                                      end the run (exit code 0)
 //   autoshot PREFIX EVERY                     from now on, a screenshot PREFIX_<time>.png every EVERY seconds (EVERY 0: stop)
 // A condition holds only when it is seen on two consecutive polls. A timeout ends the run with exit code 3.
 #pragma once
@@ -52,7 +55,7 @@ struct Condition {
 };
 
 struct Step {
-  enum Kind { At, Wait, Press, Stick, Tap, WaitFor, Poke, Shot, Mark, AutoShot } kind = At;
+  enum Kind { At, Wait, Press, Stick, Walk, Tap, WaitFor, Poke, Shot, Mark, AutoShot, Quit } kind = At;
   int line = 0;
   double seconds = 0;          // at / wait time; press / stick / tap hold
   double every = 0, timeout = 0;

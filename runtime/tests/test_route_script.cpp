@@ -50,15 +50,23 @@ int main() {
   std::string err;
   CHECK(parse_script("sig white 3 " + w + "  # all white\nsig split 143 " + s + "\n" +
                          "press CROSS 0.1\nstick 255 0 2\ntap START 0.2 1.5 until white,split timeout 30\nwaitfor !white timeout 5\n"
-                         "poke 0x10 0x20 2\nshot a.png\nmark here\nat 7\nwait 2\n",
+                         "poke 0x10 0x20 2\nshot a.png\nmark here\nat 7\nwait 2\nquit\n",
                      sc, err));
-  CHECK(sc.steps.size() == 9);
+  CHECK(sc.steps.size() == 10 && sc.steps[9].kind == Step::Quit);
   CHECK(sc.steps[0].kind == Step::Press && sc.steps[0].digital2 == 0x40 && sc.steps[0].seconds == 0.1);
   CHECK(sc.steps[1].lx == 255 && sc.steps[1].ly == 0);
   const Step& tap = sc.steps[2];
   CHECK(tap.kind == Step::Tap && tap.digital1 == 0x08 && tap.every == 1.5 && tap.timeout == 30 && tap.cond.names.size() == 2 && !tap.cond.negate);
   CHECK(sc.steps[3].cond.negate && sc.steps[3].line == 6);
   CHECK(sc.steps[4].addr == 0x10 && sc.steps[4].val == 0x20 && sc.steps[4].size == 2);
+
+  // walk: the stick held until a screen shows
+  Script wk;
+  CHECK(parse_script("sig white 3 " + w + "\nwalk 128 0 until !white timeout 20\n", wk, err));
+  CHECK(wk.steps.size() == 1 && wk.steps[0].kind == Step::Walk && wk.steps[0].lx == 128 && wk.steps[0].ly == 0 && wk.steps[0].timeout == 20 &&
+        wk.steps[0].cond.negate);
+  CHECK(!parse_script("sig white 3 " + w + "\nwalk 128 300 until white timeout 20\n", wk, err));
+  CHECK(!parse_script("sig white 3 " + w + "\nwalk 128 0 until white\n", wk, err));
 
   // tolerance 3 around white: a frame 2 off every cell is at distance 2 and matches, one 4 off is at distance 4 and does not
   Script one;

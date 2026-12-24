@@ -139,6 +139,14 @@ bool parse_script(const std::string& text, Script& out, std::string& err) {
       st.kind = Step::Stick;
       if (!(ss >> lx >> ly >> st.seconds) || lx < 0 || lx > 255 || ly < 0 || ly > 255) why = "stick LX LY HOLD", ok = false;
       else st.lx = static_cast<u8>(lx), st.ly = static_cast<u8>(ly);
+    } else if (cmd == "walk") {
+      int lx, ly;
+      std::string kw;
+      st.kind = Step::Walk;
+      if (!(ss >> lx >> ly >> kw) || kw != "until" || lx < 0 || lx > 255 || ly < 0 || ly > 255) why = "walk LX LY until SCREEN timeout SEC", ok = false;
+      else if (!parse_condition(ss, out, st.cond, why)) ok = false;
+      else if (!(ss >> kw >> st.timeout) || kw != "timeout") why = "walk ... timeout SEC is required", ok = false;
+      else st.lx = static_cast<u8>(lx), st.ly = static_cast<u8>(ly);
     } else if (cmd == "tap") {
       std::string b, kw;
       st.kind = Step::Tap;
@@ -164,6 +172,8 @@ bool parse_script(const std::string& text, Script& out, std::string& err) {
     } else if (cmd == "autoshot") {
       st.kind = Step::AutoShot;
       if (!(ss >> st.text >> st.every) || st.every < 0) why = "autoshot PREFIX EVERY", ok = false;
+    } else if (cmd == "quit") {
+      st.kind = Step::Quit;
     } else if (cmd == "shot" || cmd == "mark") {
       st.kind = cmd == "shot" ? Step::Shot : Step::Mark;
       if (!(ss >> st.text)) why = cmd + (cmd == "shot" ? " FILE" : " TAG"), ok = false;

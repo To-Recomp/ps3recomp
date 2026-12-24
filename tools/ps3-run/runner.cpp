@@ -527,6 +527,7 @@ int ps3rt_run_main(int argc, char** argv) {
             until(now() + st.seconds);
             rt.script_stick.store(-1);
             break;
+          case route::Step::Walk:
           case route::Step::Tap:
           case route::Step::WaitFor: {
             // The condition must hold on two polls in a row (0.1 s apart): a frame in the middle of a fade passes through many in-between
@@ -534,11 +535,12 @@ int ps3rt_run_main(int argc, char** argv) {
             const double deadline = now() + st.timeout;
             double next_tap = now();
             int streak = 0;
+            if (st.kind == route::Step::Walk) rt.script_stick.store(st.lx | (st.ly << 8));
             while (!done) {
               route::Signature sig;
               streak = frame_sig(sig) && st.cond.holds(route_script.sigs, sig) ? streak + 1 : 0;
               if (streak >= 2) break;
-              if (now() >= deadline) timed_out(st);
+              if (now() >= deadline) timed_out(st);  // exits the process: the stick needs no release
               if (st.kind == route::Step::Tap && now() >= next_tap) {
                 next_tap = now() + st.every;
                 hold(st.digital1, st.digital2, st.seconds);
@@ -546,6 +548,7 @@ int ps3rt_run_main(int argc, char** argv) {
               }
               until(now() + 0.1);
             }
+            if (st.kind == route::Step::Walk) rt.script_stick.store(-1);
             break;
           }
           case route::Step::Poke:
@@ -566,9 +569,20 @@ int ps3rt_run_main(int argc, char** argv) {
             break;
           case route::Step::Mark: {
             route::Signature sig;
-            if (frame_sig(sig)) std::fprintf(stderr, "[route] %.1f s sig %s %s\n", now(), st.text.c_str(), route::signature_hex(sig).c_str());
+            if (frame_sig(sig))
+              std::fprintf(stderr, "[route] %.1f s sig %s %s wall %.2f s frames %llu\n", now(), st.text.c_str(), route::signature_hex(sig).c_str(),
+                           std::chrono::duration<double>(std::chrono::steady_clock::now() - rt.started).count(),
+                           static_cast<unsigned long long>(rsx_gpu ? rsx_gpu->frames_presented() : 0));
             break;
           }
+          case route::Step::Quit:
+            std::fprintf(stderr, "[route] quit at %.1f s\n", now());
+            if (audio_stats) {
+              audio_cap.close();
+              std::fprintf(stderr, "[ps3rt] %s\n", audio_cap.summary().c_str());
+            }
+            std::fflush(stderr);
+            std::_Exit(0);
         }
       }
       std::fprintf(stderr, "[route] script finished at %.1f s\n", now());

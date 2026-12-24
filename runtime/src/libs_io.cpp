@@ -59,6 +59,14 @@ u64 cellPadGetData(Args& a) {
   {
     const double t = Runtime::get().cfg.pad_clock_flips ? static_cast<double>(Runtime::get().flips.load(std::memory_order_relaxed)) / 60.0
                                                          : std::chrono::duration<double>(std::chrono::steady_clock::now() - Runtime::get().started).count();
+    const u32 sb = Runtime::get().script_buttons.load(std::memory_order_relaxed);
+    const s32 ss = Runtime::get().script_stick.load(std::memory_order_relaxed);
+    s.digital1 |= sb & 0xFF;
+    s.digital2 |= (sb >> 8) & 0xFF;
+    if (ss >= 0) {
+      s.left_x = ss & 0xFF;
+      s.left_y = (ss >> 8) & 0xFF;
+    }
     for (const auto& e : Runtime::get().cfg.pad_script) {
       if (t < e.start || t >= e.start + e.hold) continue;
       if (e.stick) {

@@ -20,6 +20,24 @@ static void fullscreen_triangle(Harness& h) {
   h.array(0, VTX_F, 4, 16, v);
 }
 
+// 4x4 texture at kLocalTex drawn nearest, one texel per pixel, into a 4x4 surface at 0x100000
+static void draw_texture_4x4(Harness& h) {
+  h.set_surface(0x100000, 4 * 4, 4, 4);
+  // VP: o[0] = v[0], o[7] (TEX0) = v[8]
+  h.upload_vp({vp_mov_input(0, 0), vp_mov_input(7, 8, true)}, 1u << 14);
+  FpWords f;
+  fp_inst(f, fdst(0x17, 0, kXYZW, true, 4, 0), fsrc(1), fsrc12(0), fsrc12(0));  // TEX R0, TEX0, tex0
+  h.use_fp(f);
+  h.texture0(kLocalTex, 4, 4, 16);
+  const u32 v = h.alloc_data(64), uv = h.alloc_data(32);
+  h.put_floats(v, {-1, 1, 0, 1, 1, 1, 0, 1, -1, -1, 0, 1, 1, -1, 0, 1});
+  h.put_floats(uv, {0, 0, 1, 0, 0, 1, 1, 1});
+  h.array(0, VTX_F, 4, 16, v);
+  h.array(8, VTX_F, 2, 8, uv);
+  h.draw_arrays(6, 0, 4);
+  h.submit();
+}
+
 int main() {
   Harness h;
   std::string why;
@@ -121,24 +139,29 @@ int main() {
   {
     for (u32 y = 0; y < 4; ++y)
       for (u32 x = 0; x < 4; ++x) h.mem.w32(map::kRsxLocal + kLocalTex + (y * 4 + x) * 4, 0xFF000000u | ((x * 60) << 16) | ((y * 60) << 8) | (17 * (x + y * 4)));
-    h.set_surface(0x100000, 4 * 4, 4, 4);
-    // VP: o[0] = v[0], o[7] (TEX0) = v[8]
-    h.upload_vp({vp_mov_input(0, 0), vp_mov_input(7, 8, true)}, 1u << 14);
-    FpWords f;
-    fp_inst(f, fdst(0x17, 0, kXYZW, true, 4, 0), fsrc(1), fsrc12(0), fsrc12(0));  // TEX R0, TEX0, tex0
-    h.use_fp(f);
-    h.texture0(kLocalTex, 4, 4, 16);
-    const u32 v = h.alloc_data(64), uv = h.alloc_data(32);
-    h.put_floats(v, {-1, 1, 0, 1, 1, 1, 0, 1, -1, -1, 0, 1, 1, -1, 0, 1});
-    h.put_floats(uv, {0, 0, 1, 0, 0, 1, 1, 1});
-    h.array(0, VTX_F, 4, 16, v);
-    h.array(8, VTX_F, 2, 8, uv);
-    h.draw_arrays(6, 0, 4);
-    h.submit();
+    draw_texture_4x4(h);
     CHECK(h.surface(0x100000, fb));
     for (u32 y = 0; y < 4; ++y)
       for (u32 x = 0; x < 4; ++x) CHECK_PX(fb, x, y, static_cast<int>(x * 60), static_cast<int>(y * 60), static_cast<int>(17 * (x + y * 4)), 255, 0);
     h.method(NV4097_SET_VERTEX_DATA_ARRAY_FORMAT + 8 * 4, 0);  // disable the uv array again
+    h.submit();
+  }
+
+  // ---------------------------------------------------------------- texture rewritten by the guest: the next frame samples the new texels
+  // (the cache once trusted a texture it had seen for good: streamed textures and the video planes written by the SPU decoders stayed as first read)
+  {
+    h.gpu->set_display_buffer(2, 0x100000, 4 * 4, 4, 4);
+    for (u32 y = 0; y < 4; ++y)
+      for (u32 x = 0; x < 4; ++x) h.mem.w32(map::kRsxLocal + kLocalTex + (y * 4 + x) * 4, 0xFF000000u | ((255 - x * 60) << 16) | ((255 - y * 60) << 8) | (255 - 17 * (x + y * 4)));
+    h.method(0xFEAC, 2);  // the flip ends the frame the old texels were validated in
+    h.submit();
+    draw_texture_4x4(h);
+    CHECK(h.surface(0x100000, fb));
+    // texel (1, 2): R 255 - 60 = 195, G 255 - 120 = 135, B 255 - 17 * 9 = 102; texel (3, 3): 75, 75, 255 - 17 * 15 = 0
+    CHECK_PX(fb, 1, 2, 195, 135, 102, 255, 0);
+    CHECK_PX(fb, 3, 3, 75, 75, 0, 255, 0);
+    CHECK_PX(fb, 0, 0, 255, 255, 255, 255, 0);
+    h.method(NV4097_SET_VERTEX_DATA_ARRAY_FORMAT + 8 * 4, 0);
     h.submit();
   }
 
@@ -341,7 +364,7 @@ int main() {
     h.method(NV4097_CLEAR_SURFACE, 0xF0);
     h.method(0xFEAC, 1);
     h.submit();
-    CHECK_EQ(h.gpu->frames_presented(), 1u);
+    CHECK_EQ(h.gpu->frames_presented(), 2u);  // the flip of the texture test came first
     FramePixels frame;
     CHECK(h.gpu->read_last_frame(frame));
     CHECK_EQ(frame.width, 16u);

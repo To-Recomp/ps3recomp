@@ -15,6 +15,7 @@
 #include "ps3rec/elf.hpp"
 #include "ps3rt/audio_capture.hpp"
 #include "ps3rt/frontend.hpp"
+#include "ps3rt/route_script.hpp"
 #include "ps3rt/runtime.hpp"
 #include "png_writer.hpp"
 #include "rsx_gpu.hpp"
@@ -51,7 +52,7 @@ void usage() {
                "  --log-hle           log every library function call\n"
                "  --press BTN SEC HOLD  hold a button from SEC seconds for HOLD seconds (CROSS CIRCLE SQUARE TRIANGLE START SELECT L1 L2 R1 R2 L3 R3 UP DOWN LEFT RIGHT; repeatable)\n"
                "  --pad-clock flips   --press/--stick times count guest flips (60 = one second) instead of wall time (robust on a loaded host)\n"
-               "  --script FILE       test script: at/wait/press/stick/poke/shot lines with # comments (times follow --pad-clock)\n"
+               "  --script FILE       route script: inputs, waits and screenshots that can follow what the screen shows (ps3rt/route_script.hpp)\n"
                "  --poke ADDR VAL AT  write a guest word at AT (TEST STATES ONLY: the game state is edited)\n"
                "  --time-scale N      TEST ACCELERATOR: guest time runs N times faster (system time, sleeps, timeouts, vblank clock)\n"
                "  --vblank-hz N       TEST ACCELERATOR: guest vblank/flip clock rate (default 60)\n"
@@ -149,77 +150,24 @@ bool parse_button(const std::string& b, Config::PadScriptEvent& e) {
   return false;
 }
 
-// Test script file (ps3-run --script FILE): one command per line, '#' starts a comment, times in flip-seconds with --pad-clock flips.
-//   at SEC | wait SEC          move the cursor (absolute / relative)
-//   press BTN HOLD             press at the cursor, then advance the cursor by HOLD
-//   stick LX LY HOLD           left stick (0..255) at the cursor for HOLD, then advance
-//   poke ADDR VAL [1|2|4]      write guest memory at the cursor (TEST STATES ONLY)
-//   shot FILE                  screenshot at the cursor
 struct Poke {
   double at;
   u32 addr, val, size;
 };
-bool load_script(const std::string& path, Config& cfg, std::vector<std::pair<double, std::string>>& shots, std::vector<Poke>& pokes) {
+
+// Reads a route script (ps3rt/route_script.hpp).
+bool load_script(const std::string& path, route::Script& script) {
   std::ifstream in(path);
   if (!in) {
     std::fprintf(stderr, "ps3-run: cannot read script %s\n", path.c_str());
     return false;
   }
-  std::string line;
-  double cur = 0;
-  int ln = 0;
-  while (std::getline(in, line)) {
-    ++ln;
-    const size_t h = line.find('#');
-    if (h != std::string::npos) line.resize(h);
-    std::istringstream ss(line);
-    std::string cmd;
-    if (!(ss >> cmd)) continue;
-    auto bad = [&](const char* why) {
-      std::fprintf(stderr, "ps3-run: %s:%d: %s\n", path.c_str(), ln, why);
-      return false;
-    };
-    if (cmd == "at") {
-      if (!(ss >> cur)) return bad("at SEC");
-    } else if (cmd == "wait") {
-      double w;
-      if (!(ss >> w)) return bad("wait SEC");
-      cur += w;
-    } else if (cmd == "press") {
-      std::string b;
-      double hold;
-      Config::PadScriptEvent e;
-      if (!(ss >> b >> hold) || !parse_button(b, e)) return bad("press BUTTON HOLD (unknown button?)");
-      e.start = cur;
-      e.hold = hold;
-      cfg.pad_script.push_back(e);
-      cur += hold;
-    } else if (cmd == "stick") {
-      int lx, ly;
-      double hold;
-      if (!(ss >> lx >> ly >> hold)) return bad("stick LX LY HOLD");
-      Config::PadScriptEvent e;
-      e.stick = true;
-      e.lx = static_cast<u8>(lx);
-      e.ly = static_cast<u8>(ly);
-      e.start = cur;
-      e.hold = hold;
-      cfg.pad_script.push_back(e);
-      cur += hold;
-    } else if (cmd == "poke") {
-      std::string a, v;
-      u32 sz = 4;
-      if (!(ss >> a >> v)) return bad("poke ADDR VAL [SIZE]");
-      ss >> sz;
-      if (sz != 1 && sz != 2 && sz != 4) return bad("poke size must be 1, 2 or 4");
-      pokes.push_back({cur, static_cast<u32>(std::strtoul(a.c_str(), nullptr, 0)), static_cast<u32>(std::strtoul(v.c_str(), nullptr, 0)), sz});
-    } else if (cmd == "shot") {
-      std::string f;
-      if (!(ss >> f)) return bad("shot FILE");
-      shots.emplace_back(cur, f);
-    } else {
-      return bad("unknown command");
-    }
+  std::stringstream text;
+  text << in.rdbuf();
+  std::string err;
+  if (!route::parse_script(text.str(), script, err)) {
+    std::fprintf(stderr, "ps3-run: %s: %s\n", path.c_str(), err.c_str());
+    return false;
   }
   return true;
 }
@@ -365,7 +313,8 @@ int ps3rt_run_main(int argc, char** argv) {
   if (cfg.nids_file.empty() && fs::exists(fs::path(PS3REC_CONFIG_DIR) / "nids.txt")) cfg.nids_file = (fs::path(PS3REC_CONFIG_DIR) / "nids.txt").string();
 #endif
 
-  if (!script_file.empty() && !load_script(script_file, cfg, screenshots, pokes)) return 2;
+  route::Script route_script;
+  if (!script_file.empty() && !load_script(script_file, route_script)) return 2;
   if (time_scale_arg != 1.0) set_time_scale(time_scale_arg);
   AudioCapture audio_cap;  // before the runtime: the mixer thread may call it until the runtime is gone
   Runtime rt(cfg);
@@ -520,6 +469,112 @@ int ps3rt_run_main(int argc, char** argv) {
       }
     });
   }
+  std::thread route_thread;
+  if (!route_script.steps.empty()) {
+    route_thread = std::thread([&] {
+      auto now = [&] {
+        return cfg.pad_clock_flips ? static_cast<double>(rt.flips.load(std::memory_order_relaxed)) / 60.0
+                                   : std::chrono::duration<double>(std::chrono::steady_clock::now() - rt.started).count();
+      };
+      std::string auto_prefix;
+      double auto_every = 0, auto_next = 0;
+      auto save_shot = [&](const std::string& file, int line) {
+        rsx::FramePixels f;
+        std::string err;
+        if (rsx_gpu && rsx_gpu->read_last_frame(f) && f.width && rsx::write_png(file, f.width, f.height, f.rgba.data(), err))
+          std::fprintf(stderr, "[route] %.1f s screenshot %ux%u written to %s (%llu frames presented)\n", now(), f.width, f.height, file.c_str(),
+                       static_cast<unsigned long long>(rsx_gpu->frames_presented()));
+        else
+          std::fprintf(stderr, "[route] line %d: no screenshot %s (%s)\n", line, file.c_str(), err.c_str());
+      };
+      auto nap = [&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        if (auto_every > 0 && now() >= auto_next) {
+          char name[512];
+          std::snprintf(name, sizeof name, "%s_%07.1f.png", auto_prefix.c_str(), now());
+          auto_next = now() + auto_every;
+          save_shot(name, 0);
+        }
+      };
+      auto until = [&](double t) {
+        while (!done && now() < t) nap();
+      };
+      auto frame_sig = [&](route::Signature& sig) {
+        rsx::FramePixels f;
+        if (!rsx_gpu || !rsx_gpu->read_last_frame(f) || !f.width) return false;
+        sig = route::frame_signature(f.width, f.height, f.rgba.data());
+        return true;
+      };
+      auto hold = [&](u8 d1, u8 d2, double sec) {
+        rt.script_buttons.store(d1 | (d2 << 8));
+        until(now() + sec);
+        rt.script_buttons.store(0);
+      };
+      auto timed_out = [&](const route::Step& st) {
+        std::fprintf(stderr, "[route] TIMEOUT line %d: the screen was not reached within %.0f s (now %.1f s, %llu frames presented)\n", st.line, st.timeout, now(),
+                     static_cast<unsigned long long>(rsx_gpu ? rsx_gpu->frames_presented() : 0));
+        std::fflush(stderr);
+        std::_Exit(3);
+      };
+      for (const route::Step& st : route_script.steps) {
+        if (done) return;
+        switch (st.kind) {
+          case route::Step::At: until(st.seconds); break;
+          case route::Step::Wait: until(now() + st.seconds); break;
+          case route::Step::Press: hold(st.digital1, st.digital2, st.seconds); break;
+          case route::Step::Stick:
+            rt.script_stick.store(st.lx | (st.ly << 8));
+            until(now() + st.seconds);
+            rt.script_stick.store(-1);
+            break;
+          case route::Step::Tap:
+          case route::Step::WaitFor: {
+            // The condition must hold on two polls in a row (0.1 s apart): a frame in the middle of a fade passes through many in-between
+            // pictures and a single hit must not end the wait.
+            const double deadline = now() + st.timeout;
+            double next_tap = now();
+            int streak = 0;
+            while (!done) {
+              route::Signature sig;
+              streak = frame_sig(sig) && st.cond.holds(route_script.sigs, sig) ? streak + 1 : 0;
+              if (streak >= 2) break;
+              if (now() >= deadline) timed_out(st);
+              if (st.kind == route::Step::Tap && now() >= next_tap) {
+                next_tap = now() + st.every;
+                hold(st.digital1, st.digital2, st.seconds);
+                continue;
+              }
+              until(now() + 0.1);
+            }
+            break;
+          }
+          case route::Step::Poke:
+            if (!rt.mem.is_mapped(st.addr, st.size)) {
+              std::fprintf(stderr, "[route] poke 0x%08x: not mapped\n", st.addr);
+            } else {
+              if (st.size == 1) rt.mem.w8(st.addr, static_cast<u8>(st.val));
+              else if (st.size == 2) rt.mem.w16(st.addr, static_cast<u16>(st.val));
+              else rt.mem.w32(st.addr, st.val);
+              std::fprintf(stderr, "[ps3rt] TEST STATE: poked 0x%08x = 0x%x (%u bytes)\n", st.addr, st.val, st.size);
+            }
+            break;
+          case route::Step::Shot: save_shot(st.text, st.line); break;
+          case route::Step::AutoShot:
+            auto_prefix = st.text;
+            auto_every = st.every;
+            auto_next = now();
+            break;
+          case route::Step::Mark: {
+            route::Signature sig;
+            if (frame_sig(sig)) std::fprintf(stderr, "[route] %.1f s sig %s %s\n", now(), st.text.c_str(), route::signature_hex(sig).c_str());
+            break;
+          }
+        }
+      }
+      std::fprintf(stderr, "[route] script finished at %.1f s\n", now());
+      std::fflush(stderr);
+    });
+  }
   std::thread shot;
   if (rsx_gpu && !screenshots.empty()) {
     std::sort(screenshots.begin(), screenshots.end());
@@ -558,6 +613,7 @@ int ps3rt_run_main(int argc, char** argv) {
 #endif
   guest.join();
   if (shot.joinable()) shot.join();
+  if (route_thread.joinable()) route_thread.join();
   if (poker.joinable()) poker.join();
   if (sampler.joinable()) sampler.join();
   if (watchdog.joinable()) watchdog.join();

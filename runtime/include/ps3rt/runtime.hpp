@@ -84,6 +84,10 @@ class Runtime {
   Memory mem;
   Vfs vfs;
   std::atomic<u64> flips{0};  // flip commands issued by the guest
+  // Input held by a route script (ps3-run --script, route_script.hpp), ORed on top of the pad state: digital1 | digital2 << 8, and the left
+  // stick lx | ly << 8 (-1: not driven).
+  std::atomic<u32> script_buttons{0};
+  std::atomic<s32> script_stick{-1};
   const std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();  // pad script times are relative to this
   Kernel kernel;
   Dispatch dispatch;

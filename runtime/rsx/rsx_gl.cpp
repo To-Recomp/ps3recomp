@@ -52,6 +52,11 @@ static bool debug_log_draw(u64 frame_epoch) {
   return all || (one && static_cast<long>(frame_epoch) - 1 == frame_n);
 }
 
+static bool debug_log_draw_frames() {
+  static const char* e = std::getenv("PS3RT_RSX_LOG");
+  return e && std::strstr(e, "drawframe");
+}
+
 using namespace gl;
 
 namespace {
@@ -627,6 +632,13 @@ GlBackend::TexEntry* GlBackend::Impl::get_texture(const TextureUnit& tu, std::st
     return e;
   }
   // (re)upload
+  static const bool log_upload = [] {
+    const char* env = std::getenv("PS3RT_RSX_LOG");
+    return env && std::strstr(env, "texupload");
+  }();
+  if (log_upload)  // PS3RT_RSX_LOG=texupload: one line per texture upload (a new texture or changed contents), with the flip it happened at
+    std::fprintf(stderr, "[rsx texupload] flip %llu loc %u @0x%X %ux%u fmt 0x%X %s\n", static_cast<unsigned long long>(frame_epoch), tu.location, tu.offset, d.width, d.height, tu.format,
+                 e ? "changed" : "new");
   const auto layout = texture_layout(d);
   if (layout.empty()) {
     err = "texture layout failed";
@@ -919,7 +931,9 @@ void GlBackend::clear(const RegFile& rf, u32 arg) {
   }
   if (arg & 0xF0) {
     // channels not selected keep their value: clear through a colour mask
-    const float col[4] = {((cc >> 16) & 0xFF) / 255.0f, ((cc >> 8) & 0xFF) / 255.0f, (cc & 0xFF) / 255.0f, ((cc >> 24) & 0xFF) / 255.0f};
+    float col[4] = {((cc >> 16) & 0xFF) / 255.0f, ((cc >> 8) & 0xFF) / 255.0f, (cc & 0xFF) / 255.0f, ((cc >> 24) & 0xFF) / 255.0f};
+    static const bool magenta = std::getenv("PS3RT_RSX_CLEARCOLOR") != nullptr;  // debugging aid: colour clears paint magenta, so pixels no triangle covers show
+    if (magenta) col[0] = 1.0f, col[1] = 0.0f, col[2] = 1.0f, col[3] = 1.0f;
     for (int i = 0; i < 4; ++i)
       if (t.color[i]) gl.glClearBufferfv(GL_COLOR, i, col);
   }
@@ -943,6 +957,9 @@ void GlBackend::clear(const RegFile& rf, u32 arg) {
 
 bool GlBackend::draw(const RegFile& rf, const DrawBatch& b, u32 vp_generation, std::string& err) {
   Impl& d = *d_;
+  // A cached texture is trusted for the rest of the frame it was last compared with guest memory in; the comparison repeats every flip
+  // (the guest streams textures and video planes into memory the cache has already seen).
+  d.frame_epoch = frame_epoch_;
   Api& gl = d.gl;
   SecTimer sec;
   sec.mark(0);
@@ -1098,7 +1115,8 @@ bool GlBackend::draw(const RegFile& rf, const DrawBatch& b, u32 vp_generation, s
     }
     const u32 af = rf.get(NV4097_SET_ALPHA_FUNC);
     fsb.alpha_func = compare_func_valid(af) ? af - 0x200 : 7;
-    fsb.alpha_test = rf.get(NV4097_SET_ALPHA_TEST_ENABLE) & 1;
+    static const bool no_atest = std::getenv("PS3RT_RSX_NOATEST") != nullptr;  // debugging aid: never alpha test
+    fsb.alpha_test = (rf.get(NV4097_SET_ALPHA_TEST_ENABLE) & 1) && !no_atest;
     const bool fl = t.color[0] && surface_color_is_float(t.color[0]->fmt);
     fsb.alpha_ref[0] = fl ? rf.getf(NV4097_SET_ALPHA_REF) : (rf.get(NV4097_SET_ALPHA_REF) & 0xFF) / 255.0f;
     const u32 sw = rf.get(NV4097_SET_SHADER_WINDOW);
@@ -1180,7 +1198,7 @@ bool GlBackend::draw(const RegFile& rf, const DrawBatch& b, u32 vp_generation, s
     gl.glDrawArrays(hp.gl_mode, 0, static_cast<GLsizei>(b.vertex_count));
   }
   sec.mark(-1);
-  if (debug_log_draw(frame_epoch_)) {
+  if (debug_log_draw(frame_epoch_) || (draw_dump_armed_ && debug_log_draw_frames())) {  // drawframe also logs the frame armed by PS3RT_RSX_DUMP_AFTER
     char line[1400];
     int n = std::snprintf(line, sizeof line, "[rsx draw #%llu] prim=%u n=%u%s rt=", static_cast<unsigned long long>(d.draws), b.prim, b.vertex_count, b.indexed ? " idx" : "");
     for (int i = 0; i < 4; ++i)
@@ -1214,7 +1232,20 @@ bool GlBackend::draw(const RegFile& rf, const DrawBatch& b, u32 vp_generation, s
   {  // PS3RT_RSX_DUMP_FRAME=<n> with PS3RT_RSX_DUMP=<dir>: every colour surface after each draw of flip number n
     static const long frame_n = std::getenv("PS3RT_RSX_DUMP_FRAME") ? std::atol(std::getenv("PS3RT_RSX_DUMP_FRAME")) : -1;
     static const char* dir = std::getenv("PS3RT_RSX_DUMP");
-    if (dir && ((frame_n >= 0 && static_cast<long>(frame_epoch_) - 1 == frame_n) || draw_dump_armed_)) {
+    // PS3RT_RSX_DUMP_DRAWS=<lo>-<hi>: only the draws of the frame whose position in it (0 = first) lies in the range
+    static const std::pair<u64, u64> range = [] {
+      const char* e = std::getenv("PS3RT_RSX_DUMP_DRAWS");
+      unsigned long long lo = 0, hi = ~0ull;
+      if (e) std::sscanf(e, "%llu-%llu", &lo, &hi);
+      return std::make_pair(static_cast<u64>(lo), static_cast<u64>(hi));
+    }();
+    static u64 epoch_seen = 0, first_draw = 0;
+    if (epoch_seen != frame_epoch_) {
+      epoch_seen = frame_epoch_;
+      first_draw = d.draws;
+    }
+    const u64 in_frame = d.draws - first_draw;
+    if (dir && in_frame >= range.first && in_frame <= range.second && ((frame_n >= 0 && static_cast<long>(frame_epoch_) - 1 == frame_n) || draw_dump_armed_)) {
       char tag[64];
       std::snprintf(tag, sizeof tag, "draw%06llu", static_cast<unsigned long long>(d.draws));
       dump_surfaces(dir, tag);
@@ -1243,8 +1274,11 @@ bool GlBackend::draw(const RegFile& rf, const DrawBatch& b, u32 vp_generation, s
 
 void GlBackend::dump_surfaces(const std::string& dir, const std::string& tag) {
   Impl& d = *d_;
+  // PS3RT_RSX_DUMP_ONLY=<hex offset>: dump only the colour surface at that offset (a frame has hundreds of draws and seven surfaces)
+  static const long only = std::getenv("PS3RT_RSX_DUMP_ONLY") ? std::strtol(std::getenv("PS3RT_RSX_DUMP_ONLY"), nullptr, 16) : -1;
   for (auto& s : d.surfaces) {
     if (s->depth || surface_color_is_float(s->fmt)) continue;
+    if (only >= 0 && s->offset != static_cast<u32>(only)) continue;
     FramePixels f;
     f.width = s->w;
     f.height = s->h;

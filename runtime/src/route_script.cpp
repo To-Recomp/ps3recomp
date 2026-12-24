@@ -1,0 +1,182 @@
+#include "ps3rt/route_script.hpp"
+
+#include <cmath>
+#include <cstdlib>
+#include <sstream>
+
+namespace ps3rt::route {
+
+Signature frame_signature(u32 w, u32 h, const u8* rgba) {
+  Signature s;
+  if (!w || !h) return s;
+  for (u32 cy = 0; cy < 8; ++cy) {
+    for (u32 cx = 0; cx < 8; ++cx) {
+      const u32 x0 = cx * w / 8, x1 = (cx + 1) * w / 8, y0 = cy * h / 8, y1 = (cy + 1) * h / 8;
+      u64 sum = 0, n = 0;
+      for (u32 y = y0; y < y1; ++y) {
+        const u8* p = rgba + (static_cast<size_t>(y) * w + x0) * 4;
+        for (u32 x = x0; x < x1; ++x, p += 4) sum += (77u * p[0] + 150u * p[1] + 29u * p[2]) >> 8;
+        n += x1 - x0;
+      }
+      s.cell[cy * 8 + cx] = n ? static_cast<u8>(sum / n) : 0;
+    }
+  }
+  return s;
+}
+
+double signature_distance(const Signature& a, const Signature& b) {
+  u32 sum = 0;
+  for (size_t i = 0; i < 64; ++i) sum += static_cast<u32>(std::abs(int(a.cell[i]) - int(b.cell[i])));
+  return sum / 64.0;
+}
+
+std::string signature_hex(const Signature& s) {
+  static const char* d = "0123456789abcdef";
+  std::string r;
+  for (u8 v : s.cell) {
+    r += d[v >> 4];
+    r += d[v & 15];
+  }
+  return r;
+}
+
+bool parse_signature_hex(const std::string& hex, Signature& out) {
+  if (hex.size() != 128) return false;
+  auto nib = [](char c) -> int {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+  };
+  for (size_t i = 0; i < 64; ++i) {
+    const int a = nib(hex[2 * i]), b = nib(hex[2 * i + 1]);
+    if (a < 0 || b < 0) return false;
+    out.cell[i] = static_cast<u8>(a * 16 + b);
+  }
+  return true;
+}
+
+bool Condition::holds(const std::map<std::string, NamedSignature>& sigs, const Signature& frame) const {
+  bool any = false;
+  for (const auto& n : names) {
+    auto it = sigs.find(n);
+    if (it != sigs.end() && signature_distance(frame, it->second.sig) <= it->second.tolerance) any = true;
+  }
+  return any != negate;
+}
+
+bool button_mask(const std::string& b, u8& d1, u8& d2) {
+  static const struct { const char* n; int d; u8 m; } kBtn[] = {
+      {"SELECT", 1, 0x01}, {"L3", 1, 0x02}, {"R3", 1, 0x04}, {"START", 1, 0x08}, {"UP", 1, 0x10}, {"RIGHT", 1, 0x20}, {"DOWN", 1, 0x40}, {"LEFT", 1, 0x80},
+      {"L2", 2, 0x01}, {"R2", 2, 0x02}, {"L1", 2, 0x04}, {"R1", 2, 0x08}, {"TRIANGLE", 2, 0x10}, {"CIRCLE", 2, 0x20}, {"CROSS", 2, 0x40}, {"SQUARE", 2, 0x80}};
+  d1 = d2 = 0;
+  for (const auto& k : kBtn)
+    if (b == k.n) {
+      (k.d == 1 ? d1 : d2) = k.m;
+      return true;
+    }
+  return false;
+}
+
+namespace {
+bool parse_condition(std::istringstream& ss, const Script& sc, Condition& c, std::string& why) {
+  std::string w;
+  if (!(ss >> w)) {
+    why = "missing screen name";
+    return false;
+  }
+  if (w[0] == '!') {
+    c.negate = true;
+    w.erase(0, 1);
+  }
+  std::istringstream names(w);
+  std::string n;
+  while (std::getline(names, n, ',')) {
+    if (!sc.sigs.count(n)) {
+      why = "unknown screen '" + n + "' (define it with sig first)";
+      return false;
+    }
+    c.names.push_back(n);
+  }
+  if (c.names.empty()) {
+    why = "missing screen name";
+    return false;
+  }
+  return true;
+}
+}  // namespace
+
+bool parse_script(const std::string& text, Script& out, std::string& err) {
+  std::istringstream in(text);
+  std::string line;
+  int ln = 0;
+  while (std::getline(in, line)) {
+    ++ln;
+    const size_t h = line.find('#');
+    if (h != std::string::npos) line.resize(h);
+    std::istringstream ss(line);
+    std::string cmd;
+    if (!(ss >> cmd)) continue;
+    std::string why;
+    Step st;
+    st.line = ln;
+    bool ok = true;
+    if (cmd == "sig") {
+      std::string name, hex;
+      NamedSignature ns;
+      if (!(ss >> name >> ns.tolerance >> hex) || !parse_signature_hex(hex, ns.sig)) why = "sig NAME TOL HEX128 (128 hex digits)", ok = false;
+      else out.sigs[name] = ns;
+      if (ok) continue;
+    } else if (cmd == "at" || cmd == "wait") {
+      st.kind = cmd == "at" ? Step::At : Step::Wait;
+      if (!(ss >> st.seconds)) why = cmd + " SEC", ok = false;
+    } else if (cmd == "press") {
+      std::string b;
+      st.kind = Step::Press;
+      if (!(ss >> b >> st.seconds) || !button_mask(b, st.digital1, st.digital2)) why = "press BUTTON HOLD (unknown button?)", ok = false;
+    } else if (cmd == "stick") {
+      int lx, ly;
+      st.kind = Step::Stick;
+      if (!(ss >> lx >> ly >> st.seconds) || lx < 0 || lx > 255 || ly < 0 || ly > 255) why = "stick LX LY HOLD", ok = false;
+      else st.lx = static_cast<u8>(lx), st.ly = static_cast<u8>(ly);
+    } else if (cmd == "tap") {
+      std::string b, kw;
+      st.kind = Step::Tap;
+      if (!(ss >> b >> st.seconds >> st.every >> kw) || kw != "until" || !button_mask(b, st.digital1, st.digital2)) why = "tap BUTTON HOLD EVERY until SCREEN timeout SEC", ok = false;
+      else if (!parse_condition(ss, out, st.cond, why)) ok = false;
+      else if (!(ss >> kw >> st.timeout) || kw != "timeout") why = "tap ... timeout SEC is required", ok = false;
+      else if (st.every <= st.seconds) why = "tap: EVERY must exceed HOLD (the button must be seen released)", ok = false;
+    } else if (cmd == "waitfor") {
+      std::string kw;
+      st.kind = Step::WaitFor;
+      if (!parse_condition(ss, out, st.cond, why)) ok = false;
+      else if (!(ss >> kw >> st.timeout) || kw != "timeout") why = "waitfor SCREEN timeout SEC", ok = false;
+    } else if (cmd == "poke") {
+      std::string a, v;
+      st.kind = Step::Poke;
+      if (!(ss >> a >> v)) why = "poke ADDR VAL [SIZE]", ok = false;
+      else {
+        st.addr = static_cast<u32>(std::strtoul(a.c_str(), nullptr, 0));
+        st.val = static_cast<u32>(std::strtoul(v.c_str(), nullptr, 0));
+        ss >> st.size;
+        if (st.size != 1 && st.size != 2 && st.size != 4) why = "poke size must be 1, 2 or 4", ok = false;
+      }
+    } else if (cmd == "autoshot") {
+      st.kind = Step::AutoShot;
+      if (!(ss >> st.text >> st.every) || st.every < 0) why = "autoshot PREFIX EVERY", ok = false;
+    } else if (cmd == "shot" || cmd == "mark") {
+      st.kind = cmd == "shot" ? Step::Shot : Step::Mark;
+      if (!(ss >> st.text)) why = cmd + (cmd == "shot" ? " FILE" : " TAG"), ok = false;
+    } else {
+      why = "unknown command '" + cmd + "'", ok = false;
+    }
+    if (!ok) {
+      err = "line " + std::to_string(ln) + ": " + why;
+      return false;
+    }
+    out.steps.push_back(std::move(st));
+  }
+  return true;
+}
+
+}  // namespace ps3rt::route

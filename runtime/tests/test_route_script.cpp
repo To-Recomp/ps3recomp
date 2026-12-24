@@ -1,0 +1,82 @@
+// Route scripts: screen signatures and the script grammar, with values computed by hand.
+#include <vector>
+
+#include "check.hpp"
+#include "ps3rt/route_script.hpp"
+
+using namespace ps3rt;
+using namespace ps3rt::route;
+
+static std::vector<u8> solid(u32 w, u32 h, u8 r, u8 g, u8 b) {
+  std::vector<u8> v(static_cast<size_t>(w) * h * 4);
+  for (size_t i = 0; i < v.size(); i += 4) v[i] = r, v[i + 1] = g, v[i + 2] = b, v[i + 3] = 255;
+  return v;
+}
+
+int main() {
+  // luma = (77 R + 150 G + 29 B) >> 8: white 65280 >> 8 = 255, red 19635 >> 8 = 76, green 38250 >> 8 = 149, blue 7395 >> 8 = 28
+  CHECK(frame_signature(16, 8, solid(16, 8, 255, 255, 255).data()).cell[63] == 255);
+  CHECK(frame_signature(16, 8, solid(16, 8, 255, 0, 0).data()).cell[0] == 76);
+  CHECK(frame_signature(16, 8, solid(16, 8, 0, 255, 0).data()).cell[0] == 149);
+  CHECK(frame_signature(16, 8, solid(16, 8, 0, 0, 255).data()).cell[0] == 28);
+
+  // left half red, right half green: cells with cx < 4 are 76, the others 149; distance to white = (32 * 179 + 32 * 106) / 64 = 142.5
+  std::vector<u8> split = solid(16, 8, 0, 255, 0);
+  for (u32 y = 0; y < 8; ++y)
+    for (u32 x = 0; x < 8; ++x) split[(y * 16 + x) * 4] = 255, split[(y * 16 + x) * 4 + 1] = 0;
+  const Signature ss = frame_signature(16, 8, split.data());
+  CHECK(ss.cell[3] == 76 && ss.cell[4] == 149 && ss.cell[59] == 76 && ss.cell[60] == 149);
+  const Signature white = frame_signature(16, 8, solid(16, 8, 255, 255, 255).data());
+  CHECK(signature_distance(ss, white) == 142.5);
+  CHECK(signature_distance(ss, ss) == 0);
+
+  // a width that 8 does not divide: cell x ranges are [0,1) [1,2) [2,3) [3,5) [5,6) [6,7) [7,8) [8,10); columns 3 and 4 white = exactly cell 3
+  std::vector<u8> odd = solid(10, 8, 0, 0, 0);
+  for (u32 y = 0; y < 8; ++y)
+    for (u32 x = 3; x < 5; ++x) odd[(y * 10 + x) * 4] = odd[(y * 10 + x) * 4 + 1] = odd[(y * 10 + x) * 4 + 2] = 255;
+  const Signature so = frame_signature(10, 8, odd.data());
+  for (u32 cx = 0; cx < 8; ++cx) CHECK(so.cell[cx] == (cx == 3 ? 255 : 0));
+
+  // hex round trip
+  Signature back;
+  CHECK(parse_signature_hex(signature_hex(ss), back) && back.cell == ss.cell);
+  CHECK(signature_hex(so).substr(0, 10) == "000000ff00");
+  CHECK(!parse_signature_hex("00", back));
+  CHECK(!parse_signature_hex(std::string(127, '0') + "g", back));
+
+  // grammar and conditions
+  const std::string w = signature_hex(white), s = signature_hex(ss);
+  Script sc;
+  std::string err;
+  CHECK(parse_script("sig white 3 " + w + "  # all white\nsig split 143 " + s + "\n" +
+                         "press CROSS 0.1\nstick 255 0 2\ntap START 0.2 1.5 until white,split timeout 30\nwaitfor !white timeout 5\n"
+                         "poke 0x10 0x20 2\nshot a.png\nmark here\nat 7\nwait 2\n",
+                     sc, err));
+  CHECK(sc.steps.size() == 9);
+  CHECK(sc.steps[0].kind == Step::Press && sc.steps[0].digital2 == 0x40 && sc.steps[0].seconds == 0.1);
+  CHECK(sc.steps[1].lx == 255 && sc.steps[1].ly == 0);
+  const Step& tap = sc.steps[2];
+  CHECK(tap.kind == Step::Tap && tap.digital1 == 0x08 && tap.every == 1.5 && tap.timeout == 30 && tap.cond.names.size() == 2 && !tap.cond.negate);
+  CHECK(sc.steps[3].cond.negate && sc.steps[3].line == 6);
+  CHECK(sc.steps[4].addr == 0x10 && sc.steps[4].val == 0x20 && sc.steps[4].size == 2);
+
+  // tolerance 3 around white: a frame 2 off every cell is at distance 2 and matches, one 4 off is at distance 4 and does not
+  Script one;
+  CHECK(parse_script("sig white 3 " + w + "\nwaitfor white timeout 1\nwaitfor !white timeout 1\n", one, err));
+  Signature near = white, far = white;
+  for (auto& c : near.cell) c -= 2;
+  for (auto& c : far.cell) c -= 4;
+  CHECK(signature_distance(near, white) == 2 && signature_distance(far, white) == 4);
+  CHECK(one.steps[0].cond.holds(one.sigs, near) && !one.steps[0].cond.holds(one.sigs, far));
+  CHECK(!one.steps[1].cond.holds(one.sigs, near) && one.steps[1].cond.holds(one.sigs, far));
+  // `white,split`: `far` (251 per cell) is 138.5 from `split` ((175 * 32 + 102 * 32) / 64), inside its tolerance of 143
+  CHECK(tap.cond.holds(sc.sigs, far) && tap.cond.holds(sc.sigs, near));
+
+  // errors name the line
+  Script bad;
+  CHECK(!parse_script("press CROSS 0.1\nwaitfor nowhere timeout 1\n", bad, err) && err.rfind("line 2:", 0) == 0);
+  CHECK(!parse_script("tap CROSS 0.5 0.5 until x timeout 1\n", bad, err));  // x unknown (checked before the EVERY > HOLD rule)
+  CHECK(!parse_script("sig a 1 " + w + "\ntap CROSS 0.5 0.5 until a timeout 1\n", bad, err) && err.find("EVERY") != std::string::npos);
+  CHECK(!parse_script("press JUMP 1\n", bad, err));
+  return TEST_RESULT();
+}

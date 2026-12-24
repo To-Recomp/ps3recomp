@@ -1,0 +1,20 @@
+# Tales of Symphonia Chronicles (PS3, NPEB01389), fresh user data: launcher -> Symphonia -> skip movie -> New Game -> settings dialogs (defaults) -> opening -> classroom
+# with Lloyd free to move. Follows the screen (sig lines made with 'mark'/autoshot on Linux, --time-scale 4, --pad-clock flips); stops at the classroom (quit).
+# Verified on Linux only (3 runs, school reached at 836 flip-seconds). The walk from the classroom to the Memory Circle is NOT in this file yet.
+# Run: ps3-run <PS3_GAME> --headless --pad-clock flips --time-scale 4 --script this-file --exit-after 3000
+sig launch 3 78909195a49d8b82ad9e97cbc3c89c94e3dd99d5d7c5b6a9bddba6a1c5d9c0b0b2bcc096b3afa2bdbcc4b69287a99dc9afbba585889dbcca94a5b1bdc3bec2c2
+sig dlg 1.5 0000000909000000000003313011000000000000001d000000000000031c000000000000021d100000000000001207000000002e251700000000000505060000
+sig map 5 766769858897c4a4754e7e8591a6b1cc8d77839c94a8d2c4a0585ea08680d19a9e7869877d9cda947474888a7598dd59505452558ab1ec99523d4e7774c5d085
+sig thanks 3 00000000000000000000000000000000000000000000000000001111111000000000171a18160000000000000000000000000000000000000000000000000000
+sig school 8 323a43464c4c7952424d3e3d5f67955541553c3376898c5250597f7872919e5669646d6f84758654857c607274b0664a525a585965615746484c4b4c49524f41
+waitfor launch timeout 120
+mark launch
+tap CROSS 0.3 3 until !launch timeout 60
+mark started
+tap START 0.3 2 until dlg timeout 200
+mark dlg
+tap CROSS 0.3 3 until thanks timeout 400
+mark thanks
+tap CROSS 0.15 2 until school timeout 1500
+mark school
+quit

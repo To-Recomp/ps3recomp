@@ -1,4 +1,4 @@
-# Tales of Symphonia Chronicles (PS3, NPEB01389), fresh user data: launcher -> Symphonia -> skip movie -> New Game -> settings dialogs (defaults) -> opening -> classroom
+# Tales of Symphonia Chronicles (PS3, USA BLUS31172 and Europe BLES01864; the saves are NPEB01389 on both), fresh user data: launcher -> Symphonia -> skip movie -> New Game -> settings dialogs (defaults) -> opening -> classroom
 # with Lloyd free to move. Follows the screen (sig lines made with 'mark'/autoshot on Linux, --time-scale 4, --pad-clock flips); stops at the classroom (quit).
 # Verified on Linux only (3 runs, school reached at 836 flip-seconds). The walk from the classroom to the Memory Circle is NOT in this file yet.
 # Run: ps3-run <PS3_GAME> --headless --pad-clock flips --time-scale 4 --script this-file --exit-after 3000
@@ -13,4 +13,5 @@ tap CROSS 0.3 3 until thanks timeout 400
 mark thanks
 tap CROSS 0.15 2 until school timeout 1500
 mark school
+shot shots/01-classroom.png
 quit

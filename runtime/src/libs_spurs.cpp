@@ -917,7 +917,7 @@ u64 _cellSpursLFQueuePushBody(Args& a) {
       }
       if (!blocking) return E(CELL_SPURS_TASK_ERROR_AGAIN);
     }
-    std::this_thread::sleep_for(std::chrono::microseconds(200));
+    host_sleep(std::chrono::microseconds(200));
   }
   if (waiter != 0xFFFFFFFFu) {
     // wake the popper that registered with `waiter` (a task id of the taskset, or an id of the SPURS instance for bit 0 set)

@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "ps3rt/profile.hpp"
 #include "ps3rt/spu.hpp"
 #include "ps3rt/timed_wait.hpp"
 
@@ -237,6 +238,7 @@ bool Spu::wait_locked(std::unique_lock<std::mutex>& lk, const std::function<bool
 // ---- channels ----
 
 bool Spu::rdch(u32 ch, u32& v) {
+  idle_polls_ = 0;
   std::unique_lock<std::mutex> lk(m_);
   switch (ch) {
     case SPU_RdEventStat: {
@@ -303,6 +305,25 @@ bool Spu::rdch(u32 ch, u32& v) {
 }
 
 u32 Spu::rchcnt(u32 ch) {
+  const u32 n = rchcnt_locked(ch);
+  if (n) {
+    idle_polls_ = 0;
+    return n;
+  }
+  // A program that polls a channel count in a loop (waiting for the PPU, a signal, a mailbox) would run a host core at full speed: after a while of nothing
+  // give the core back, a little at first. A real SPU polling costs nothing, the PPU thread it waits for needs the host cores.
+  profile_count(0);
+  ++idle_polls_;
+  if (idle_polls_ > 20000) {
+    profile_count(1);
+    host_sleep(std::chrono::microseconds(100));
+  } else if (idle_polls_ > 500) {
+    std::this_thread::yield();
+  }
+  return 0;
+}
+
+u32 Spu::rchcnt_locked(u32 ch) {
   std::lock_guard<std::mutex> lk(m_);
   switch (ch) {
     case SPU_RdEventStat: return (event_status_locked() & ev_mask_) ? 1 : 0;

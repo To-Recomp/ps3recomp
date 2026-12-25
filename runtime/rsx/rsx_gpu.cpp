@@ -1,4 +1,5 @@
 #include "rsx_gpu.hpp"
+#include "vblank_order.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -55,9 +56,7 @@ struct RsxGpu::Impl : FifoMemory, FifoSink, GuestMem {
   std::mutex vb_m;
   std::condition_variable vb_cv;
   u64 vb_pending = 0;
-  // A flip waiting for the vblank in the GPU thread: the guest's vblank handler of that vblank runs after the flip handler (as the interrupt does on the console;
-  // the game's command stream waits for a label its vblank handler sets after the flip handler cleared it, so the other order costs a whole extra frame).
-  std::atomic<bool> flip_in_vblank{false};
+  VblankOrder vb_order;  // the flip that completes at a vblank reports before the guest's vblank handler
   std::atomic<u32> io_ea[kIoPages];
   FifoParser parser{*this, *this};
 
@@ -649,7 +648,7 @@ void RsxGpu::Impl::do_flip(u32 id) {
   if (id > 7 || !display[id].set) fatal("RSX: flip of display buffer %u that was never set with cellGcmSetDisplayBuffer", id);
   const auto fw0 = std::chrono::steady_clock::now();
   profile_event("flip executed", id);
-  flip_in_vblank = true;
+  vb_order.flip_waiting();
   wait_vblank();
   g_rsx_stats.flip_wait_us += std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - fw0).count();
   ++g_rsx_stats.flips;
@@ -667,8 +666,7 @@ void RsxGpu::Impl::do_flip(u32 id) {
   ++frames;
   if (frame_cb) frame_cb(*backend);
   gpu_report_flip_done();
-  flip_in_vblank = false;
-  vb_cv.notify_all();
+  vb_order.flip_reported();
 }
 
 // ================================================================ transfers
@@ -1115,8 +1113,8 @@ void RsxGpu::Impl::vblank_main() {
       vb_cv.wait(lk, [&] { return vb_pending != 0 || stop.load(); });
       if (stop) return;
       vb_pending = 0;  // missed blanks while the handler ran are coalesced
-      // the flip that completes at this vblank reports first (bounded: the GPU thread may be busy elsewhere or not flipping)
-      timed_wait(vb_cv, lk, std::chrono::milliseconds(2), [&] { return !flip_in_vblank.load() || stop.load(); });
+      lk.unlock();
+      vb_order.gate(std::chrono::milliseconds(2));  // the flip that completes at this vblank reports first (bounded)
     }
     gpu_report_vblank();
   }

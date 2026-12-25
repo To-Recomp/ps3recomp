@@ -22,6 +22,9 @@ void profile_call(const char* name, unsigned caller_lr, long long ns, unsigned l
 // Frame timeline: PS3RT_TIMELINE=<from seconds>:<length ms> records, for that window of the run, every library call or syscall that lasted 20 us or more
 // (thread, name, call site, duration, first argument, result) and the events the RSX and the flip commands raise (`vblank`, `flip queued`, `flip executed`, `flip done`),
 // and prints them in time order when the window ends: who waits for whom in one frame. One event costs a few tens of nanoseconds; nothing is recorded outside the window.
+// Counters printed (events per second) by the profile report: 0 = SPU channel count polls that found nothing, 1 = of those, the ones that slept.
+void profile_count(int which);
+
 void profile_event(const char* what, unsigned long long a = 0, unsigned long long b = 0);
 
 }  // namespace ps3rt

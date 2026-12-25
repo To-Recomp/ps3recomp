@@ -1,4 +1,6 @@
 // Route scripts: screen signatures and the script grammar, with values computed by hand.
+#include <filesystem>
+#include <fstream>
 #include <vector>
 
 #include "check.hpp"
@@ -108,6 +110,26 @@ int main() {
   CHECK(!parse_script("sig a 3 " + w + " 0 0 9 8\nwaitfor a timeout 1\n", rg, err) && err.find("X0 Y0 X1 Y1") != std::string::npos);
   CHECK(!parse_script("sig a 3 " + w + " 4 0 4 8\n", rg, err));
   CHECK(!parse_script("sig a 3 " + w + " 0 0 8\n", rg, err));
+
+  // include: the screens of a game in one file, found relative to the including script, nested one level, steps and signatures kept in order
+  {
+    namespace fs = std::filesystem;
+    const fs::path d = fs::temp_directory_path() / "ps3rt_route_include_test";
+    fs::remove_all(d);
+    fs::create_directories(d / "sub");
+    std::ofstream(d / "screens.txt") << "sig white 3 " << w << "\nwait 1\n";
+    std::ofstream(d / "sub" / "outer.txt") << "include ../screens.txt\nsig other 5 " << w << "\n";
+    std::ofstream(d / "loop.txt") << "include loop.txt\n";
+    Script inc;
+    CHECK(parse_script("include sub/outer.txt\nwaitfor white,other timeout 1\n", inc, err, d.string()));
+    CHECK(inc.sigs.count("white") && inc.sigs.count("other") && inc.sigs["other"].tolerance == 5);
+    CHECK(inc.steps.size() == 2 && inc.steps[0].kind == Step::Wait && inc.steps[1].kind == Step::WaitFor);
+    Script bad2;
+    CHECK(!parse_script("include loop.txt\n", bad2, err, d.string()) && err.find("nested") != std::string::npos);
+    CHECK(!parse_script("include missing.txt\n", bad2, err, d.string()) && err.find("missing.txt") != std::string::npos);
+    CHECK(!parse_script("include\n", bad2, err, d.string()));
+    fs::remove_all(d);
+  }
 
   // errors name the line
   Script bad;

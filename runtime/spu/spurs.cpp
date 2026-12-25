@@ -1,6 +1,7 @@
 // SPURS kernel and taskset policy module, host implementation (see include/ps3rt/spurs.hpp and docs/SPU.md).
 #include "ps3rt/spurs.hpp"
 #include "ps3rt/profile.hpp"
+#include "ps3rt/timed_wait.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -766,7 +767,7 @@ s32 SpursKernel::Env::syscall(Spu& s, u32 num, u32 arg) {
   }
   (void)arg;
   if (!switched && ((num & 0x0F) == SYSCALL_YIELD || (num & 0x0F) == SYSCALL_POLL))
-    std::this_thread::sleep_for(std::chrono::microseconds(30));  // a task polling in a loop must not burn a host core
+    host_sleep(std::chrono::microseconds(30));  // a task polling in a loop must not burn a host core
   if (g_trace) std::fprintf(stderr, "[spurs spu %u] syscall %u rc 0x%x switched %d\n", spu_num, num & 0xF, static_cast<u32>(rc), switched);
   if (switched) {
     // clear the GUID of the task and pick the next one

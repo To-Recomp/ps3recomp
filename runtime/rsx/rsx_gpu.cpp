@@ -16,6 +16,7 @@
 #include <thread>
 
 #include "ps3rt/host.hpp"
+#include "ps3rt/profile.hpp"
 #include "ps3rt/memory.hpp"
 #include "png_writer.hpp"
 #include "rsx_fifo.hpp"
@@ -587,7 +588,7 @@ void RsxGpu::Impl::debug_flip(u32 id, const Display& d) {
 
 // PS3RT_RSX_STATS=1: one summary line per second (per-second deltas; times are GPU-thread milliseconds per second).
 void RsxGpu::Impl::stats_tick() {
-  static const bool on = std::getenv("PS3RT_RSX_STATS") != nullptr;
+  static const bool on = std::getenv("PS3RT_RSX_STATS") != nullptr || std::getenv("PS3RT_PROFILE") != nullptr;
   if (!on) return;
   static auto last = std::chrono::steady_clock::now();
   static RsxStats prev;
@@ -595,6 +596,8 @@ void RsxGpu::Impl::stats_tick() {
   const double dt = std::chrono::duration<double>(now - last).count();
   if (dt < 1.0) return;
   const RsxStats& c = g_rsx_stats;
+  static u64 vb_prev = 0;
+  const u64 vb_now = g_rsx_vblanks.load(std::memory_order_relaxed);
 #if defined(__linux__)
   static double cpu_prev = 0;
   timespec ts;
@@ -607,11 +610,13 @@ void RsxGpu::Impl::stats_tick() {
                (c.flips - prev.flips) / dt, static_cast<unsigned long long>((c.draws - prev.draws) / dt), static_cast<unsigned long long>((c.vertices - prev.vertices) / dt),
                (c.draw_us - prev.draw_us) / 1000.0 / dt, (c.vertex_us - prev.vertex_us) / 1000.0 / dt, (c.flip_wait_us - prev.flip_wait_us) / 1000.0 / dt,
                static_cast<unsigned long long>(c.tex_uploads - prev.tex_uploads), static_cast<unsigned long long>(c.shader_compiles - prev.shader_compiles));
+  std::fprintf(stderr, "[rsx stats] %.0f vblanks/s, texture lookup+upload %.0f ms (surface write-back %.0f ms of it), present+swap %.0f ms, FIFO empty (waiting for the guest) %.0f ms\n", static_cast<double>(vb_now - vb_prev) / dt,
+               (c.tex_us - prev.tex_us) / 1000.0 / dt, (c.flush_us - prev.flush_us) / 1000.0 / dt, (c.present_us - prev.present_us) / 1000.0 / dt, (c.fifo_idle_us - prev.fifo_idle_us) / 1000.0 / dt);
   std::fprintf(stderr, "[rsx stats] draw() sections ms/s: targets %.0f, fragment program %.0f, vertex program %.0f, uniforms %.0f, state+textures %.0f, geometry %.0f; surface creations %llu, write-backs %llu\n",
                (c.sec_us[0] - prev.sec_us[0]) / 1000.0 / dt, (c.sec_us[1] - prev.sec_us[1]) / 1000.0 / dt, (c.sec_us[2] - prev.sec_us[2]) / 1000.0 / dt,
                (c.sec_us[3] - prev.sec_us[3]) / 1000.0 / dt, (c.sec_us[4] - prev.sec_us[4]) / 1000.0 / dt, (c.sec_us[5] - prev.sec_us[5]) / 1000.0 / dt, static_cast<unsigned long long>(c.sec_us[6] - prev.sec_us[6]), static_cast<unsigned long long>(c.sec_us[7] - prev.sec_us[7]));
+  vb_prev = vb_now;
   prev = c;
-  prev.draws = c.draws;
   last = now;
 }
 
@@ -625,9 +630,12 @@ void RsxGpu::Impl::do_flip(u32 id) {
   const Display& d = display[id];
   int ww = 0, wh = 0;
   host->drawable_size(ww, wh);
-  backend->present(0, d.offset, d.pitch, d.width, d.height, ww, wh);
-  debug_flip(id, d);
-  host->swap();
+  {
+    ScopedStatUs present_timer(g_rsx_stats.present_us);
+    backend->present(0, d.offset, d.pitch, d.width, d.height, ww, wh);
+    debug_flip(id, d);
+    host->swap();
+  }
   backend->frame_end();
   ++frames;
   if (frame_cb) frame_cb(*backend);
@@ -986,6 +994,7 @@ void RsxGpu::Impl::method(u32 m, u32 v) {
 // ================================================================ threads
 
 void RsxGpu::Impl::gpu_main() {
+  set_thread_name("rsx");
   gpu_tid = std::this_thread::get_id();
   std::string err;
   if (!host->make_current(err)) {
@@ -1029,6 +1038,7 @@ void RsxGpu::Impl::gpu_main() {
     if (!parser.run(e)) fatal("RSX: %s", e.c_str());
     if (parser.get == before && !tasks_pending) {
       idle = std::min(idle + 1, 64u);
+      ScopedStatUs idle_timer(g_rsx_stats.fifo_idle_us);
       std::this_thread::sleep_for(std::chrono::microseconds(idle < 8 ? 20 : idle < 32 ? 100 : 400));
     } else {
       idle = 0;
@@ -1039,6 +1049,7 @@ void RsxGpu::Impl::gpu_main() {
 }
 
 void RsxGpu::Impl::clock_main() {
+  set_thread_name("rsx-clock");
   using clock = std::chrono::steady_clock;
   auto next = clock::now();
   while (!stop) {
@@ -1047,6 +1058,7 @@ void RsxGpu::Impl::clock_main() {
     {
       std::lock_guard<std::mutex> lk(clock_m);
       ++tick;
+      g_rsx_vblanks.fetch_add(1, std::memory_order_relaxed);
     }
     clock_cv.notify_all();
     {
@@ -1060,6 +1072,7 @@ void RsxGpu::Impl::clock_main() {
 
 // The guest's vblank handler runs here: a slow handler delays only itself, never the 60 Hz clock the flips wait on.
 void RsxGpu::Impl::vblank_main() {
+  set_thread_name("rsx-vblank");
   for (;;) {
     {
       std::unique_lock<std::mutex> lk(vb_m);

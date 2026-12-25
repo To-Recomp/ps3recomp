@@ -1,5 +1,6 @@
 // SPURS kernel and taskset policy module, host implementation (see include/ps3rt/spurs.hpp and docs/SPU.md).
 #include "ps3rt/spurs.hpp"
+#include "ps3rt/profile.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -397,6 +398,7 @@ SpursWorkload* SpursKernel::pick(u32 spu_num, u32 avoid) {
 }
 
 void SpursKernel::spu_main(u32 spu_num) {
+  set_thread_name("spurs");
   Env env;
   env.k = this;
   env.spu_num = spu_num;

@@ -15,6 +15,7 @@
 #include "ps3rec/elf.hpp"
 #include "ps3rt/audio_capture.hpp"
 #include "ps3rt/frontend.hpp"
+#include "ps3rt/profile.hpp"
 #include "ps3rt/route_script.hpp"
 #include "ps3rt/runtime.hpp"
 #include "png_writer.hpp"
@@ -69,6 +70,8 @@ void usage() {
                "                      works with --headless\n"
                "  --audio-stats       print the audio numbers (peak, RMS, seconds above -60 dBFS) at the end and every 30 s\n"
                "  --stats             print the run report (calls per library function, unresolved imports) on exit and on fatal errors\n"
+               "  --profile           once per second print the CPU time of every thread class (PPU threads, SPU, RSX, audio) and the RSX\n"
+               "                      frame statistics (same as PS3RT_PROFILE=1)\n"
                "  --exit-after <s>    stop the process after s seconds (bring-up runs)\n");
 }
 
@@ -190,7 +193,7 @@ int ps3rt_run_main(int argc, char** argv) {
   Config cfg;
   cfg.headless = false;
   std::string game;
-  bool use_null_gpu = false, force_rsx = false, stats = false;
+  bool use_null_gpu = false, force_rsx = false, stats = false, profile = std::getenv("PS3RT_PROFILE") != nullptr;
   double exit_after = 0, sample_at = 0;
   std::vector<std::pair<double, std::string>> screenshots;  // seconds since start, file
   std::vector<Poke> pokes;
@@ -283,6 +286,7 @@ int ps3rt_run_main(int argc, char** argv) {
     else if (a == "--audio-wav") { audio_wav = need("--audio-wav"); audio_stats = true; }
     else if (a == "--audio-stats") audio_stats = true;
     else if (a == "--stats") stats = cfg.crash_report = true;
+    else if (a == "--profile") profile = true;
     else if (a == "--exit-after") exit_after = std::atof(need("--exit-after"));
     else if (a == "-h" || a == "--help") { usage(); return 0; }
     else if (!a.empty() && a[0] == '-') { std::fprintf(stderr, "unknown option %s\n", a.c_str()); usage(); return 2; }
@@ -316,6 +320,14 @@ int ps3rt_run_main(int argc, char** argv) {
   route::Script route_script;
   if (!script_file.empty() && !load_script(script_file, route_script)) return 2;
   if (time_scale_arg != 1.0) set_time_scale(time_scale_arg);
+  if (profile) {
+#if defined(_WIN32)
+    _putenv("PS3RT_PROFILE=1");
+#else
+    setenv("PS3RT_PROFILE", "1", 1);
+#endif
+    start_profile_report(1.0);
+  }
   AudioCapture audio_cap;  // before the runtime: the mixer thread may call it until the runtime is gone
   Runtime rt(cfg);
   std::string err;

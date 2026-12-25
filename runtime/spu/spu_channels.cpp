@@ -312,6 +312,11 @@ u32 Spu::rchcnt(u32 ch) {
   }
   // A program that polls a channel count in a loop (waiting for the PPU, a signal, a mailbox) would run a host core at full speed: after a while of nothing
   // give the core back, a little at first. A real SPU polling costs nothing, the PPU thread it waits for needs the host cores.
+  idle_poll();
+  return 0;
+}
+
+void Spu::idle_poll() {
   profile_count(0);
   ++idle_polls_;
   if (idle_polls_ > 20000) {
@@ -320,7 +325,6 @@ u32 Spu::rchcnt(u32 ch) {
   } else if (idle_polls_ > 500) {
     std::this_thread::yield();
   }
-  return 0;
 }
 
 u32 Spu::rchcnt_locked(u32 ch) {
@@ -563,20 +567,26 @@ bool Spu::mfc_atomic(u32 opcode) {
   u8* l = ls_.data() + lsa;
   switch (opcode) {
     case MFC_GETLLAR: {
-      std::lock_guard<std::mutex> g(reservation_mutex());
-      u8 snap[128];
-      for (int i = 0; i < 32; i++) {
-        const u32 v = load_word(host + 4 * i);
-        std::memcpy(snap + 4 * i, &v, 4);
+      bool repeat;
+      {
+        std::lock_guard<std::mutex> g(reservation_mutex());
+        u8 snap[128];
+        for (int i = 0; i < 32; i++) {
+          const u32 v = load_word(host + 4 * i);
+          std::memcpy(snap + 4 * i, &v, 4);
+        }
+        std::memcpy(l, snap, 128);
+        std::lock_guard<std::mutex> lk(m_);
+        repeat = res_ea_ == ea && std::memcmp(res_data_, snap, 128) == 0;  // the same line with the same content again: a lock or flag being polled
+        std::memcpy(res_data_, snap, 128);
+        res_valid_ = true;
+        res_ea_ = ea;
+        res_ptr_ = host;
+        atomic_stat_ = MFC_GETLLAR_SUCCESS;
+        atomic_stat_valid_ = true;
       }
-      std::memcpy(l, snap, 128);
-      std::lock_guard<std::mutex> lk(m_);
-      std::memcpy(res_data_, snap, 128);
-      res_valid_ = true;
-      res_ea_ = ea;
-      res_ptr_ = host;
-      atomic_stat_ = MFC_GETLLAR_SUCCESS;
-      atomic_stat_valid_ = true;
+      if (repeat) idle_poll();
+      else idle_polls_ = 0;
       return true;
     }
     case MFC_PUTLLC: {

@@ -19,6 +19,7 @@
 namespace ps3rt::rsx {
 
 RsxStats g_rsx_stats;
+std::atomic<u64> g_rsx_vblanks{0};
 
 namespace {
 // Section timer for draw(): SEC(n) closes the previous section and starts section n.
@@ -198,7 +199,7 @@ struct GlBackend::Impl {
   TexEntry* get_texture(const TextureUnit& tu, std::string& err);
   GLuint sampler_for(const TextureUnit& tu, bool has_mips, bool depth_tex);
   Surface* surface_for_texture(const TextureUnit& tu);
-  void flush_overlapping(u32 loc, u32 off, u32 size, bool only_dirty = true);
+  void flush_overlapping(u32 loc, u32 off, u32 size, const char* why, bool only_dirty = true);
   void set_swizzle(GLenum target, GLuint tex, int cur[4], const int want[4]);
   // ---- state ----
   void apply_state(const RegFile& rf, const SurfaceConfig& sc, const Targets& t, bool draw);
@@ -352,6 +353,7 @@ void GlBackend::Impl::upload_surface(Surface& s) {
 
 void GlBackend::Impl::flush_surface(Surface& s) {
   ++g_rsx_stats.sec_us[7];  // surface write-backs (counter)
+  ScopedStatUs stat_timer(g_rsx_stats.flush_us);
   s.dirty = false;
   ++write_epoch;
   gl.glBindTexture(GL_TEXTURE_2D, s.tex);
@@ -407,11 +409,20 @@ void GlBackend::Impl::flush_surface(Surface& s) {
   mem.copy_to(s.location, s.offset, out.data(), static_cast<u32>(out.size()));
 }
 
-void GlBackend::Impl::flush_overlapping(u32 loc, u32 off, u32 size, bool only_dirty) {
+void GlBackend::Impl::flush_overlapping(u32 loc, u32 off, u32 size, const char* why, bool only_dirty) {
+  static const bool log_flush = [] {
+    const char* e = std::getenv("PS3RT_RSX_LOG");
+    return e && std::strstr(e, "flush");
+  }();
   for (auto& s : surfaces) {
     if (s->location != loc) continue;
     const u32 b = s->bytes();
-    if (off < s->offset + b && s->offset < off + size && (s->dirty || !only_dirty)) flush_surface(*s);
+    if (off < s->offset + b && s->offset < off + size && (s->dirty || !only_dirty)) {
+      if (log_flush)  // PS3RT_RSX_LOG=flush: every render target written back to guest memory, and the access that needed it
+        std::fprintf(stderr, "[rsx flush] flip %llu: %s needs loc %u 0x%X+0x%X; surface 0x%X fmt %u %ux%u%s\n", static_cast<unsigned long long>(frame_epoch), why, loc, off, size, s->offset,
+                     s->fmt, s->w, s->h, s->depth ? " depth" : "");
+      flush_surface(*s);
+    }
   }
 }
 
@@ -558,6 +569,7 @@ void GlBackend::Impl::set_swizzle(GLenum target, GLuint tex, int cur[4], const i
 }
 
 GlBackend::TexEntry* GlBackend::Impl::get_texture(const TextureUnit& tu, std::string& err) {
+  ScopedStatUs stat_timer(g_rsx_stats.tex_us);
   TexDesc d;
   d.format = tu.base_format;
   d.linear = tu.linear;
@@ -599,7 +611,7 @@ GlBackend::TexEntry* GlBackend::Impl::get_texture(const TextureUnit& tu, std::st
     e->used = use_counter++;
     return e;
   }
-  flush_overlapping(tu.location, tu.offset, total);
+  flush_overlapping(tu.location, tu.offset, total, "texture");
   // contents
   std::vector<u8> tmp;
   const u8* src = mem.ptr(tu.location, tu.offset, total);
@@ -1312,7 +1324,7 @@ void GlBackend::present(u32 location, u32 offset, u32 pitch, u32 width, u32 heig
       d.display_w = width;
       d.display_h = height;
     }
-    d.flush_overlapping(location, offset, pitch * height);
+    d.flush_overlapping(location, offset, pitch * height, "present");
     std::vector<u8> raw(static_cast<size_t>(pitch) * height), px(static_cast<size_t>(width) * height * 4);
     if (pitch >= width * 4 && d.mem.copy_from(location, offset, raw.data(), static_cast<u32>(raw.size()))) {
       for (u32 y = 0; y < height; ++y)
@@ -1361,7 +1373,7 @@ void GlBackend::present(u32 location, u32 offset, u32 pitch, u32 width, u32 heig
   }
 }
 
-void GlBackend::flush_range(u32 location, u32 offset, u32 size) { d_->flush_overlapping(location, offset, size); }
+void GlBackend::flush_range(u32 location, u32 offset, u32 size) { d_->flush_overlapping(location, offset, size, "transfer"); }
 
 void GlBackend::invalidate_range(u32 location, u32 offset, u32 size) {
   Impl& d = *d_;

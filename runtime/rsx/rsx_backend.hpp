@@ -1,5 +1,7 @@
 // OpenGL backend of the RSX: render target / texture caches, shader cache, draw, clear and present.
 #pragma once
+#include <atomic>
+#include <chrono>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -52,9 +54,18 @@ struct FramePixels {
 // Counters of the GPU thread, printed once per second with PS3RT_RSX_STATS=1.
 struct RsxStats {
   u64 draws = 0, tex_uploads = 0, tex_upload_us = 0, shader_compiles = 0, draw_us = 0, vertex_us = 0, flips = 0, flip_wait_us = 0, surface_flushes = 0, vertices = 0;
+  u64 tex_us = 0, present_us = 0, fifo_idle_us = 0, flush_us = 0;  // texture lookup+upload, present+swap, GPU thread waiting for the guest, surface write-backs
   u64 sec_us[8] = {};  // draw() sections: 0 targets, 1 fragment program, 2 vertex program, 3 uniforms, 4 state+textures, 5 geometry upload+draw
 };
 extern RsxStats g_rsx_stats;  // written by the GPU thread only
+extern std::atomic<u64> g_rsx_vblanks;  // ticks of the 60 Hz clock thread
+// Adds the time of its scope to one RsxStats counter (microseconds).
+struct ScopedStatUs {
+  u64& slot;
+  std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+  explicit ScopedStatUs(u64& s) : slot(s) {}
+  ~ScopedStatUs() { slot += static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count()); }
+};
 
 class GlBackend {
  public:

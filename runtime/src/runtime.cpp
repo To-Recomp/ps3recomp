@@ -1,6 +1,8 @@
 #include "ps3rt/runtime.hpp"
+#include "ps3rt/profile.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -493,6 +495,14 @@ void ps3rt_call_indirect(PPCContext& ctx, uint8_t* base, uint32_t ea) {
           static_cast<unsigned long long>(lr));
       return;
     }
+  }
+  if (PS3RT_UNLIKELY(profile_enabled()) && ea >= Hle::kEntryBase && ea < Hle::kEntryBase + Hle::kEntrySize) {
+    HleEntry* e = R.hle.by_entry(ea);
+    const unsigned lr = static_cast<unsigned>(ctx.lr);
+    const auto t0 = std::chrono::steady_clock::now();
+    fn(ctx, base);
+    profile_call(e && !e->name.empty() ? e->name.c_str() : "hle?", lr, std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+    return;
   }
   fn(ctx, base);
 }

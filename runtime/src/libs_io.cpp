@@ -5,6 +5,7 @@
 #include <cstring>
 
 #include "libs.hpp"
+#include "ps3rt/profile.hpp"
 
 namespace ps3rt {
 
@@ -183,6 +184,7 @@ constexpr u32 CELL_AUDIO_ERROR_ALREADY_INIT = 0x80310701, CELL_AUDIO_ERROR_NOT_I
 constexpr u32 kBlockFrames = 256;
 
 void mixer_main() {
+  set_thread_name("audio");
   Runtime::Libs::Audio& au = L().audio;
   Memory& m = RT().mem;
   auto next = std::chrono::steady_clock::now();

@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdio>
 
+#include "ps3rt/profile.hpp"
 #include "ps3rt/spu.hpp"
 
 namespace ps3rt::spu {
@@ -178,6 +179,7 @@ bool SpuThread::on_stop(Spu& s, u32 code) {
 }
 
 void SpuThread::body() {
+  set_thread_name("spu");
   const StopReason r = spu_.run();
   if (r == StopReason::Fault) sys_.fatal("SPU thread 0x" + [&] { char b[16]; std::snprintf(b, sizeof b, "%x", id_); return std::string(b); }() + " (" + init_.name + "): " + spu_.fault_message());
   if (r == StopReason::Halt) sys_.fatal("SPU thread " + init_.name + " executed a halt instruction at 0x" + [&] { char b[16]; std::snprintf(b, sizeof b, "%05x", spu_.pc - 4); return std::string(b); }());

@@ -2,6 +2,7 @@
 #include <cstring>
 
 #include "internal.hpp"
+#include "ps3rt/profile.hpp"
 
 #include <chrono>
 #include <cstring>
@@ -70,7 +71,13 @@ void ps3rt_syscall(PPCContext& ctx, uint8_t*) {
   const auto t0 = std::chrono::steady_clock::now();
   if (sync_trace) log(LogLevel::Info, "[sync] t%u %s(0x%llx, 0x%llx, 0x%llx, 0x%llx) lr=0x%llx ...", ctx.thread_id, syscall_name(n), static_cast<unsigned long long>(a0),
                       static_cast<unsigned long long>(a1), static_cast<unsigned long long>(a2), static_cast<unsigned long long>(a3), static_cast<unsigned long long>(lr0));
-  const u64 res = fn(a);
+  u64 res;
+  if (PS3RT_UNLIKELY(profile_enabled())) {
+    res = fn(a);
+    profile_call(syscall_name(n), static_cast<unsigned>(lr0), std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+  } else {
+    res = fn(a);
+  }
   if (sync_trace)
     log(LogLevel::Info, "[sync] t%u %s -> 0x%llx after %lld us", ctx.thread_id, syscall_name(n), static_cast<unsigned long long>(res),
         static_cast<long long>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count()));

@@ -1,8 +1,10 @@
 #include "ps3rt/kernel.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 
+#include "ps3rt/profile.hpp"
 #include "ps3rt/runtime.hpp"
 
 namespace ps3rt {
@@ -98,6 +100,11 @@ s32 Kernel::start_thread(u64 id) {
 }
 
 void Kernel::thread_body(std::shared_ptr<PpuThread> t) {
+  {
+    char name[16];
+    std::snprintf(name, sizeof name, "ppu%u", static_cast<unsigned>(t->id & 0xFFFF));
+    set_thread_name(name);
+  }
   set_current_thread_id(t->id);
   t_current = t.get();
   PPCContext& ctx = *t->ctx;

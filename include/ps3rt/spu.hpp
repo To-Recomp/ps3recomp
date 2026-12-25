@@ -185,6 +185,7 @@ class Spu {
   bool wrch(u32 ch, u32 v);
   u32 rchcnt(u32 ch);
   u32 rchcnt_locked(u32 ch);
+  void idle_poll();
 
   // Reservation: true when the line reserved by the last getllar still holds the data read.
   bool reservation_intact();

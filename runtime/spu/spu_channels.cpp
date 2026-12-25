@@ -238,7 +238,7 @@ bool Spu::wait_locked(std::unique_lock<std::mutex>& lk, const std::function<bool
 // ---- channels ----
 
 bool Spu::rdch(u32 ch, u32& v) {
-  idle_polls_ = 0;
+  if (ch == SPU_RdInMbox || ch == SPU_RdSigNotify1 || ch == SPU_RdSigNotify2) idle_polls_ = 0;  // news arrived
   std::unique_lock<std::mutex> lk(m_);
   switch (ch) {
     case SPU_RdEventStat: {
@@ -426,8 +426,17 @@ bool Spu::dma_copy(bool put, u32 lsa, u64 ea, u32 size) {
     fault(buf);
     return false;
   }
-  if (put) copy_to_host(host, ls_.data() + lsa, size);
-  else copy_from_host(ls_.data() + lsa, host, size);
+  if (put) {
+    copy_to_host(host, ls_.data() + lsa, size);
+    idle_polls_ = 0;
+  } else {
+    // a small read that finds the same bytes in the same place as the last one: a flag or counter being polled by DMA
+    const bool repeat = size <= 128 && ea == last_get_ea_ && lsa == last_get_lsa_ && size == last_get_size_ && std::memcmp(ls_.data() + lsa, host, size) == 0;
+    copy_from_host(ls_.data() + lsa, host, size);
+    last_get_ea_ = ea, last_get_lsa_ = lsa, last_get_size_ = size;
+    if (repeat) idle_poll();
+    else idle_polls_ = 0;
+  }
   return true;
 }
 

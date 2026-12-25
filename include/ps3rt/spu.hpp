@@ -234,6 +234,8 @@ class Spu {
   u64 dec_tb0_ = 0;
   bool dec_expired_seen_ = false;
   bool dec_armed_ = false;
+  u64 last_get_ea_ = ~0ull;
+  u32 last_get_lsa_ = 0, last_get_size_ = 0;
   u32 idle_polls_ = 0;  // consecutive channel count reads that found nothing: a polling SPU program is slowed down so it does not spin a host core
   std::atomic<bool> pause_req_{false};
   // MFC command parameters

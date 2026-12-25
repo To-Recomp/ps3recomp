@@ -11,13 +11,12 @@ the library calls and syscalls that kept a thread busy or blocked per call site 
 
 | phase | Linux before | Linux after | Windows before | Windows after |
 |---|---|---|---|---|
-| title -> Load Game | 29.1 | 28.6 | 22.7 | 23.2 |
-| loading | 27.5 | 26.8 | 22.5 | 23.7 |
-| field | 31.2 | 31.0 | 28.6 | 28.7 |
-| field standing | 31.0 | (field) 31.0 | 28.6 | 28.7 |
+| title -> Load Game | 29.1 | 48.3 | 22.7 | 37.5 |
+| loading | 27.5 | 45.9 | 22.5 | 34.3 |
+| field | 31.2 | 60.0 | 28.6 | 45.2 |
+| battle (24 s) | 29.7 | 54.9 | not reached | not reached |
 
-Findings: the game flips at ~30 per second in the field; the write-back of a 1280x720 target for a 1280x256 texture sampled at its base cost 7 ms (Linux) / 11 ms (Windows)
-per frame and is now a GPU copy (texture time 242 -> 12 ms/s on Linux, 368 -> 12 on Windows), but this did not change the frame rate: the frame is paced by the guest, not by the host GPU
-(GPU thread < 15 % busy). The timeline shows the render thread queues a flip, the RSX command thread executes it one vblank later (35.8 ms after 19.1 ms), so a flip completes every
-second vblank. Cause of that extra vblank not yet found (suspect a semaphore/label wait of the command stream). On Windows the SPURS worker threads use 4.9 cores in the field (Linux 0.2).
-60 fps is NOT reached on either host.
+Root cause of the 30 fps cadence: the game's command stream waits (semaphore acquire on label 192) for a label its vblank handler sets after its flip handler cleared it.
+The runtime ran the vblank handler before the flip handler of the same vblank, so the label was only set one vblank later. The flip that completes at a vblank now reports first.
+The write-back of a 1280x720 target for a 1280x256 texture at its base (7 ms Linux, 11 ms Windows per frame) is now a GPU copy.
+Open: on Windows the SPURS worker threads still use about 4.9 cores in the field (long SPU task slices, Linux 0.2), which caps Windows at about 45 fps.

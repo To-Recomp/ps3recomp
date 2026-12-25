@@ -499,9 +499,10 @@ void ps3rt_call_indirect(PPCContext& ctx, uint8_t* base, uint32_t ea) {
   if (PS3RT_UNLIKELY(profile_enabled()) && ea >= Hle::kEntryBase && ea < Hle::kEntryBase + Hle::kEntrySize) {
     HleEntry* e = R.hle.by_entry(ea);
     const unsigned lr = static_cast<unsigned>(ctx.lr);
+    const u64 arg0 = ctx.r[3].u64;
     const auto t0 = std::chrono::steady_clock::now();
     fn(ctx, base);
-    profile_call(e && !e->name.empty() ? e->name.c_str() : "hle?", lr, std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+    profile_call(e && !e->name.empty() ? e->name.c_str() : "hle?", lr, std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count(), arg0, ctx.r[3].u64);
     return;
   }
   fn(ctx, base);

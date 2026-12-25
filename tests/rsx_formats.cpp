@@ -336,6 +336,38 @@ int main() {
     CHECK_EQ(surface_color_bytes(0), 0u);
   }
 
+  // ---- runs of render target pixels: hand-computed bytes of two pixels, and the run equals the per-pixel conversion for every format ----
+  {
+    const u8 two[8] = {0x11, 0x22, 0x33, 0x44, 0xA0, 0xB0, 0xC0, 0xD0};
+    u8 g[8];
+    surface_pack_run(SURF_A8R8G8B8, two, g, 2);  // guest bytes A R G B
+    const u8 want_argb[8] = {0x44, 0x11, 0x22, 0x33, 0xD0, 0xA0, 0xB0, 0xC0};
+    for (int i = 0; i < 8; ++i) CHECK_EQ(g[i], want_argb[i]);
+    surface_pack_run(SURF_X8B8G8R8_O8B8G8R8, two, g, 2);  // 0xFF B G R
+    const u8 want_xbgr[8] = {0xFF, 0x33, 0x22, 0x11, 0xFF, 0xC0, 0xB0, 0xA0};
+    for (int i = 0; i < 8; ++i) CHECK_EQ(g[i], want_xbgr[i]);
+    u8 b8[2];
+    surface_pack_run(SURF_B8, two, b8, 2);  // the blue byte of each pixel
+    CHECK_EQ(b8[0], 0x33u); CHECK_EQ(b8[1], 0xC0u);
+    u8 host[8];
+    surface_unpack_run(SURF_A8R8G8B8, want_argb, host, 2);
+    for (int i = 0; i < 8; ++i) CHECK_EQ(host[i], two[i]);
+    const u32 formats[] = {SURF_R5G6B5, SURF_X1R5G5B5_Z1R5G5B5, SURF_X8R8G8B8_Z8R8G8B8, SURF_X8R8G8B8_O8R8G8B8, SURF_A8R8G8B8, SURF_X8B8G8R8_Z8B8G8R8,
+                           SURF_X8B8G8R8_O8B8G8R8, SURF_A8B8G8R8, SURF_B8};
+    u8 src[4 * 16], one[4 * 16], run[4 * 16], pa[4 * 16], pb[4 * 16];
+    for (int i = 0; i < 64; ++i) src[i] = static_cast<u8>(i * 37 + 11);
+    for (u32 f : formats) {
+      const u32 bpp = surface_color_bytes(f);
+      std::memset(one, 0, sizeof one); std::memset(run, 0, sizeof run);
+      surface_pack_run(f, src, run, 16);
+      for (u32 i = 0; i < 16; ++i) surface_pack_pixel(f, src + 4 * i, one + i * bpp);
+      for (u32 i = 0; i < 16 * bpp; ++i) CHECK_EQ(run[i], one[i]);
+      surface_unpack_run(f, one, pa, 16);
+      for (u32 i = 0; i < 16; ++i) surface_unpack_pixel(f, one + i * bpp, pb + 4 * i);
+      for (int i = 0; i < 64; ++i) CHECK_EQ(pa[i], pb[i]);
+    }
+  }
+
   // ---- half floats ----
   CHECK(near(half_to_float(0x3C00), 1.0f));
   CHECK(near(half_to_float(0xC000), -2.0f));

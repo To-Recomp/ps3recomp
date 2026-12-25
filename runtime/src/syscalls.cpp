@@ -74,7 +74,7 @@ void ps3rt_syscall(PPCContext& ctx, uint8_t*) {
   u64 res;
   if (PS3RT_UNLIKELY(profile_enabled())) {
     res = fn(a);
-    profile_call(syscall_name(n), static_cast<unsigned>(lr0), std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+    profile_call(syscall_name(n), static_cast<unsigned>(lr0), std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count(), a0, res);
   } else {
     res = fn(a);
   }

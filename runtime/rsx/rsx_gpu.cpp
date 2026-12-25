@@ -530,6 +530,18 @@ void RsxGpu::Impl::semaphore_release(u32 dma, u32 offset, u32 value) {
   }
   mem->w32(ea, value);
   std::atomic_thread_fence(std::memory_order_seq_cst);
+  profile_event("rsx semaphore release", ea, value);
+}
+
+// One step of waiting for the guest (more commands, a label): the first 100 us after `since` only yield the core (a sleep lasts a millisecond or
+// more on Windows, however short it is asked to be, and the guest usually answers within microseconds), later steps sleep so an idle game costs nothing.
+static void poll_pause(std::chrono::steady_clock::time_point since) {
+  const auto waited = std::chrono::steady_clock::now() - since;
+  if (waited < std::chrono::microseconds(100)) {
+    std::this_thread::yield();
+    return;
+  }
+  std::this_thread::sleep_for(std::chrono::microseconds(waited < std::chrono::milliseconds(2) ? 50 : 400));
 }
 
 void RsxGpu::Impl::semaphore_acquire(u32 value) {
@@ -538,9 +550,18 @@ void RsxGpu::Impl::semaphore_acquire(u32 value) {
   if (!dma_address(dma, offset, ea)) fatal("RSX: semaphore acquire on dma 0x%X offset 0x%X is not addressable", dma, offset);
   const auto t0 = std::chrono::steady_clock::now();
   bool warned = false;
+  struct Reported {  // the wait, if there was one, goes to the profile (a GPU thread that waits for the guest shows up in the timeline here)
+    std::chrono::steady_clock::time_point t0;
+    ea_t ea;
+    u32 value;
+    ~Reported() {
+      const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+      if (profile_enabled() && ns > 20000) profile_call("rsx semaphore acquire", 0, ns, ea, value);
+    }
+  } reported{t0, ea, value};
   while (mem->r32(ea) != value) {
     if (stop) return;
-    std::this_thread::sleep_for(std::chrono::microseconds(50));
+    poll_pause(t0);
     if (!warned && std::chrono::steady_clock::now() - t0 > std::chrono::seconds(5)) {
       warned = true;
       log(LogLevel::Warn, "[rsx] still waiting for semaphore at 0x%08X to become 0x%08X (now 0x%08X)", ea, value, mem->r32(ea));
@@ -610,8 +631,8 @@ void RsxGpu::Impl::stats_tick() {
                (c.flips - prev.flips) / dt, static_cast<unsigned long long>((c.draws - prev.draws) / dt), static_cast<unsigned long long>((c.vertices - prev.vertices) / dt),
                (c.draw_us - prev.draw_us) / 1000.0 / dt, (c.vertex_us - prev.vertex_us) / 1000.0 / dt, (c.flip_wait_us - prev.flip_wait_us) / 1000.0 / dt,
                static_cast<unsigned long long>(c.tex_uploads - prev.tex_uploads), static_cast<unsigned long long>(c.shader_compiles - prev.shader_compiles));
-  std::fprintf(stderr, "[rsx stats] %.0f vblanks/s, texture lookup+upload %.0f ms (surface write-back %.0f ms of it), present+swap %.0f ms, FIFO empty (waiting for the guest) %.0f ms\n", static_cast<double>(vb_now - vb_prev) / dt,
-               (c.tex_us - prev.tex_us) / 1000.0 / dt, (c.flush_us - prev.flush_us) / 1000.0 / dt, (c.present_us - prev.present_us) / 1000.0 / dt, (c.fifo_idle_us - prev.fifo_idle_us) / 1000.0 / dt);
+  std::fprintf(stderr, "[rsx stats] %.0f vblanks/s, texture lookup+upload %.0f ms (surface write-back %.0f ms of it), %llu GPU copies of render target rows, present+swap %.0f ms, FIFO empty (waiting for the guest) %.0f ms\n", static_cast<double>(vb_now - vb_prev) / dt,
+               (c.tex_us - prev.tex_us) / 1000.0 / dt, (c.flush_us - prev.flush_us) / 1000.0 / dt, static_cast<unsigned long long>((c.tex_gpu_copies - prev.tex_gpu_copies) / dt), (c.present_us - prev.present_us) / 1000.0 / dt, (c.fifo_idle_us - prev.fifo_idle_us) / 1000.0 / dt);
   std::fprintf(stderr, "[rsx stats] draw() sections ms/s: targets %.0f, fragment program %.0f, vertex program %.0f, uniforms %.0f, state+textures %.0f, geometry %.0f; surface creations %llu, write-backs %llu\n",
                (c.sec_us[0] - prev.sec_us[0]) / 1000.0 / dt, (c.sec_us[1] - prev.sec_us[1]) / 1000.0 / dt, (c.sec_us[2] - prev.sec_us[2]) / 1000.0 / dt,
                (c.sec_us[3] - prev.sec_us[3]) / 1000.0 / dt, (c.sec_us[4] - prev.sec_us[4]) / 1000.0 / dt, (c.sec_us[5] - prev.sec_us[5]) / 1000.0 / dt, static_cast<unsigned long long>(c.sec_us[6] - prev.sec_us[6]), static_cast<unsigned long long>(c.sec_us[7] - prev.sec_us[7]));
@@ -623,6 +644,7 @@ void RsxGpu::Impl::stats_tick() {
 void RsxGpu::Impl::do_flip(u32 id) {
   if (id > 7 || !display[id].set) fatal("RSX: flip of display buffer %u that was never set with cellGcmSetDisplayBuffer", id);
   const auto fw0 = std::chrono::steady_clock::now();
+  profile_event("flip executed", id);
   wait_vblank();
   g_rsx_stats.flip_wait_us += std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - fw0).count();
   ++g_rsx_stats.flips;
@@ -1019,7 +1041,8 @@ void RsxGpu::Impl::gpu_main() {
   }
   parser.get = mem->r32(at.ctrl_ea + 4);
   ready = true;
-  unsigned idle = 0;
+  auto idle_since = std::chrono::steady_clock::now();
+  bool idle = false;
   while (!stop) {
     if (tasks_pending) {
       std::vector<std::pair<std::function<void()>, std::promise<void>*>> t;
@@ -1036,12 +1059,17 @@ void RsxGpu::Impl::gpu_main() {
     const u32 before = parser.get;
     std::string e;
     if (!parser.run(e)) fatal("RSX: %s", e.c_str());
+    if (parser.get != before) profile_event("rsx fifo ran", before, parser.get);
     if (parser.get == before && !tasks_pending) {
-      idle = std::min(idle + 1, 64u);
+      if (!idle) {
+        idle_since = std::chrono::steady_clock::now();
+        profile_event("rsx fifo empty", parser.get, mem->r32(at.ctrl_ea));
+      }
+      idle = true;
       ScopedStatUs idle_timer(g_rsx_stats.fifo_idle_us);
-      std::this_thread::sleep_for(std::chrono::microseconds(idle < 8 ? 20 : idle < 32 ? 100 : 400));
+      poll_pause(idle_since);
     } else {
-      idle = 0;
+      idle = false;
     }
   }
   backend.reset();
@@ -1059,6 +1087,7 @@ void RsxGpu::Impl::clock_main() {
       std::lock_guard<std::mutex> lk(clock_m);
       ++tick;
       g_rsx_vblanks.fetch_add(1, std::memory_order_relaxed);
+      profile_event("vblank");
     }
     clock_cv.notify_all();
     {

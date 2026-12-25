@@ -102,6 +102,9 @@ bool surface_color_is_float(u32 fmt);
 // Conversion between one pixel of host RGBA (floats 0..1 for integer formats) lives in the pack/unpack functions below.
 void surface_pack_pixel(u32 fmt, const u8 rgba[4], u8* dst);          // integer formats: host RGBA8 -> guest BE bytes
 void surface_unpack_pixel(u32 fmt, const u8* src, u8 rgba[4]);        // guest bytes -> host RGBA8
+// The same for `n` consecutive pixels of one row (format dispatch once per run, a tight loop per format): host RGBA8 <-> guest bytes.
+void surface_pack_run(u32 fmt, const u8* rgba, u8* dst, u32 n);
+void surface_unpack_run(u32 fmt, const u8* src, u8* rgba, u32 n);
 // Pixel (x, y) address inside a surface: pitched: y*pitch + x*bpp; swizzled: Morton index of the w x h surface times bpp.
 u32 surface_pixel_offset(bool swizzled, u32 x, u32 y, u32 w, u32 h, u32 pitch, u32 bpp);
 

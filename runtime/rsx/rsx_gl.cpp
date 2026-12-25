@@ -116,6 +116,7 @@ struct GlBackend::Surface {
   u64 uid = 0;  // never reused (GL texture names are): identifies the attachment of the shared fbo
   GLenum internal = 0;
   bool dirty = false;
+  u64 gen = 0;  // bumped by every change of the host image (draw, clear, upload): a copy of it made earlier is stale
   u64 used = 0;
   u32 bytes() const;
   int swz[4] = {-1, -1, -1, -1};
@@ -136,6 +137,8 @@ struct GlBackend::TexEntry {
   u64 used = 0;
   int swz[4] = {-1, -1, -1, -1};
   bool srgb = false;
+  // GPU copy of rows of a live render target (no guest memory involved): the surface (uid) and its generation the copy was made from, 0 for a texture made from guest memory
+  u64 src_uid = 0, src_gen = 0;
 };
 
 struct VsEntry {
@@ -199,6 +202,7 @@ struct GlBackend::Impl {
   TexEntry* get_texture(const TextureUnit& tu, std::string& err);
   GLuint sampler_for(const TextureUnit& tu, bool has_mips, bool depth_tex);
   Surface* surface_for_texture(const TextureUnit& tu);
+  Surface* surface_holding_rows(const TextureUnit& tu, u32 width, u32 height, u32 pitch);
   void flush_overlapping(u32 loc, u32 off, u32 size, const char* why, bool only_dirty = true);
   void set_swizzle(GLenum target, GLuint tex, int cur[4], const int want[4]);
   // ---- state ----
@@ -322,6 +326,7 @@ void GlBackend::Impl::drop_surface(size_t i) {
 
 void GlBackend::Impl::upload_surface(Surface& s) {
   if (s.depth) return;
+  ++s.gen;
   const u32 bpp = surface_color_bytes(s.fmt);
   if (!bpp) {
     note_once("render target format " + std::to_string(s.fmt) + " has no host conversion; contents start undefined");
@@ -346,8 +351,13 @@ void GlBackend::Impl::upload_surface(Surface& s) {
     return;
   }
   std::vector<u8> px(static_cast<size_t>(s.w) * s.h * 4);
-  for (u32 y = 0; y < s.h; ++y)
-    for (u32 x = 0; x < s.w; ++x) surface_unpack_pixel(s.fmt, &raw[surface_pixel_offset(s.swizzled, x, y, s.w, s.h, pitch, bpp)], &px[(static_cast<size_t>(y) * s.w + x) * 4]);
+  for (u32 y = 0; y < s.h; ++y) {
+    if (!s.swizzled) {
+      surface_unpack_run(s.fmt, &raw[static_cast<size_t>(y) * pitch], &px[static_cast<size_t>(y) * s.w * 4], s.w);
+      continue;
+    }
+    for (u32 x = 0; x < s.w; ++x) surface_unpack_pixel(s.fmt, &raw[surface_pixel_offset(true, x, y, s.w, s.h, pitch, bpp)], &px[(static_cast<size_t>(y) * s.w + x) * 4]);
+  }
   gl.glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, s.w, s.h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
 }
 
@@ -403,8 +413,13 @@ void GlBackend::Impl::flush_surface(Surface& s) {
   } else {
     std::vector<u8> px(static_cast<size_t>(s.w) * s.h * 4);
     gl.glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
-    for (u32 y = 0; y < s.h; ++y)
-      for (u32 x = 0; x < s.w; ++x) surface_pack_pixel(s.fmt, &px[(static_cast<size_t>(y) * s.w + x) * 4], &out[surface_pixel_offset(s.swizzled, x, y, s.w, s.h, pitch, bpp)]);
+    for (u32 y = 0; y < s.h; ++y) {
+      if (!s.swizzled) {
+        surface_pack_run(s.fmt, &px[static_cast<size_t>(y) * s.w * 4], &out[static_cast<size_t>(y) * pitch], s.w);
+        continue;
+      }
+      for (u32 x = 0; x < s.w; ++x) surface_pack_pixel(s.fmt, &px[(static_cast<size_t>(y) * s.w + x) * 4], &out[surface_pixel_offset(true, x, y, s.w, s.h, pitch, bpp)]);
+    }
   }
   mem.copy_to(s.location, s.offset, out.data(), static_cast<u32>(out.size()));
 }
@@ -542,6 +557,21 @@ GLuint GlBackend::Impl::program(GLuint vs, GLuint fs, std::string& err) {
 
 // ---------------------------------------------------------------- textures
 
+// The one pitched A8R8G8B8 render target whose newest image is on the GPU (dirty) and that holds all `height` rows of a texture of `width` texels
+// starting `tu.offset - surface offset` bytes in (a whole number of rows). Null when no target or more than one target overlaps the texture.
+GlBackend::Surface* GlBackend::Impl::surface_holding_rows(const TextureUnit& tu, u32 width, u32 height, u32 pitch) {
+  Surface* found = nullptr;
+  const u32 bytes = pitch * (height ? height - 1 : 0) + width * 4;
+  for (auto& s : surfaces) {
+    if (s->location != tu.location || s->depth || s->offset >= tu.offset + bytes || tu.offset >= s->offset + s->bytes()) continue;  // no overlap
+    if (found || !s->dirty || s->swizzled || s->fmt != SURF_A8R8G8B8 || s->pitch != pitch || tu.offset < s->offset || (tu.offset - s->offset) % s->pitch) return nullptr;
+    const u32 row0 = (tu.offset - s->offset) / s->pitch;
+    if (width > s->w || row0 + height > s->h) return nullptr;
+    found = s.get();
+  }
+  return found;
+}
+
 GlBackend::Surface* GlBackend::Impl::surface_for_texture(const TextureUnit& tu) {
   const bool depth_fmt = tu.base_format == TEX_DEPTH16 || tu.base_format == TEX_DEPTH24_D8;
   for (auto& s : surfaces) {
@@ -608,6 +638,38 @@ GlBackend::TexEntry* GlBackend::Impl::get_texture(const TextureUnit& tu, std::st
   auto it = textures.find(key);
   TexEntry* e = it != textures.end() ? it->second.get() : nullptr;
   if (e && e->validated_frame == frame_epoch && e->validated_write == write_epoch) {
+    e->used = use_counter++;
+    return e;
+  }
+  // Rows of a render target the GPU holds newer than memory (a 1280x256 texture at the base of a 1280x720 target...): copy them on the GPU instead of
+  // writing the whole target back to guest memory, decoding the texture from it and uploading that again.
+  if (Surface* src = d.linear && !d.cube && d.dim == 2 && d.mips == 1 && d.depth == 1 && d.format == TEX_A8R8G8B8 && !srgb_req ? surface_holding_rows(tu, d.width, d.height, d.pitch) : nullptr) {
+    const u32 row0 = (tu.offset - src->offset) / src->pitch;
+    if (!e || e->kind != Canon::Rgba8 || e->target != GL_TEXTURE_2D || e->srgb) {
+      auto ne = std::make_unique<TexEntry>();
+      gl.glGenTextures(1, &ne->tex);
+      ne->target = GL_TEXTURE_2D;
+      ne->kind = Canon::Rgba8;
+      gl.glBindTexture(GL_TEXTURE_2D, ne->tex);
+      gl.glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, d.width, d.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+      gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
+      gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+      if (e) gl.glDeleteTextures(1, &e->tex);
+      e = ne.get();
+      textures[key] = std::move(ne);
+    }
+    if (e->src_uid != src->uid || e->src_gen != src->gen) {
+      gl.glCopyImageSubData(src->tex, GL_TEXTURE_2D, 0, 0, static_cast<GLint>(row0), 0, e->tex, GL_TEXTURE_2D, 0, 0, 0, 0, d.width, d.height, 1);
+      e->src_uid = src->uid;
+      e->src_gen = src->gen;
+      ++g_rsx_stats.tex_gpu_copies;
+    }
+    e->location = tu.location;
+    e->offset = tu.offset;
+    e->bytes = total;
+    e->hash = 0;
+    e->validated_frame = 0;  // the next lookup compares the generation again
+    e->validated_write = 0;
     e->used = use_counter++;
     return e;
   }
@@ -678,6 +740,7 @@ GlBackend::TexEntry* GlBackend::Impl::get_texture(const TextureUnit& tu, std::st
     }
   }
   e->kind = kind;
+  e->src_uid = 0;
   e->location = tu.location;
   e->offset = tu.offset;
   e->bytes = total;
@@ -940,6 +1003,7 @@ void GlBackend::clear(const RegFile& rf, u32 arg) {
     if (!t.color[i]) continue;
     gl.glColorMaski(i, (arg & 0x10) != 0, (arg & 0x20) != 0, (arg & 0x40) != 0, (arg & 0x80) != 0);
     t.color[i]->dirty = true;
+    ++t.color[i]->gen;
   }
   if (arg & 0xF0) {
     // channels not selected keep their value: clear through a colour mask
@@ -951,6 +1015,7 @@ void GlBackend::clear(const RegFile& rf, u32 arg) {
   }
   if (t.depth && (arg & 3)) {
     t.depth->dirty = true;
+    ++t.depth->gen;
     const bool z24 = t.depth->fmt == SURF_Z24S8;
     const float z = z24 ? static_cast<float>(zc >> 8) / 16777215.0f : static_cast<float>(zc & 0xFFFF) / 65535.0f;
     gl.glDepthMask(GL_TRUE);
@@ -979,9 +1044,14 @@ bool GlBackend::draw(const RegFile& rf, const DrawBatch& b, u32 vp_generation, s
   Impl::Targets t;
   if (!d.bind_targets(rf, sc, t, err)) return false;
   for (int i = 0; i < 4; ++i)
-    if (t.color[i]) t.color[i]->dirty = true;
-  if (t.depth && (rf.get(NV4097_SET_DEPTH_MASK) & 1)) t.depth->dirty = true;
-  if (t.depth && (rf.get(NV4097_SET_STENCIL_TEST_ENABLE) & 1)) t.depth->dirty = true;
+    if (t.color[i]) {
+      t.color[i]->dirty = true;
+      ++t.color[i]->gen;
+    }
+  if (t.depth && ((rf.get(NV4097_SET_DEPTH_MASK) & 1) || (rf.get(NV4097_SET_STENCIL_TEST_ENABLE) & 1))) {
+    t.depth->dirty = true;
+    ++t.depth->gen;
+  }
 
   // ---- texture units ----
   TextureUnit tex[16];
@@ -1327,8 +1397,7 @@ void GlBackend::present(u32 location, u32 offset, u32 pitch, u32 width, u32 heig
     d.flush_overlapping(location, offset, pitch * height, "present");
     std::vector<u8> raw(static_cast<size_t>(pitch) * height), px(static_cast<size_t>(width) * height * 4);
     if (pitch >= width * 4 && d.mem.copy_from(location, offset, raw.data(), static_cast<u32>(raw.size()))) {
-      for (u32 y = 0; y < height; ++y)
-        for (u32 x = 0; x < width; ++x) surface_unpack_pixel(SURF_A8R8G8B8, &raw[static_cast<size_t>(y) * pitch + x * 4], &px[(static_cast<size_t>(y) * width + x) * 4]);
+      for (u32 y = 0; y < height; ++y) surface_unpack_run(SURF_A8R8G8B8, &raw[static_cast<size_t>(y) * pitch], &px[static_cast<size_t>(y) * width * 4], width);
     }
     gl.glBindTexture(GL_TEXTURE_2D, d.display_tex);
     gl.glPixelStorei(GL_UNPACK_ALIGNMENT, 1);

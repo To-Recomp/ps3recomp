@@ -4,6 +4,7 @@
 #include <thread>
 
 #include "libs.hpp"
+#include "ps3rt/profile.hpp"
 
 namespace ps3rt {
 
@@ -358,6 +359,7 @@ u64 prepare_flip(Args& a, ea_t ctx, u32 id, u32 wait_label, u32 wait_value, bool
     cur += 12;
   }
   g.flip_status = 1;
+  profile_event("flip queued", id);
   m.w32(cur, (1u << 18) | kFlipMethod);
   m.w32(cur + 4, id);
   cur += 8;
@@ -392,6 +394,7 @@ void gpu_report_vblank() {
   if (!r) return;
   Runtime::Libs::Gcm& g = r->libs->gcm;
   ++g.vblank_count;
+  profile_event("vblank handler", g.vblank_count.load());
   if (g.vblank_handler) r->call_guest_async(g.vblank_handler, 1);
 }
 
@@ -400,6 +403,7 @@ void gpu_report_flip_done() {
   if (!r) return;
   Runtime::Libs::Gcm& g = r->libs->gcm;
   g.flip_status = 0;  // CELL_GCM_DISPLAY_FLIP_STATUS_DONE
+  profile_event("flip done");
   if (g.flip_handler) r->call_guest_async(g.flip_handler, 1);
 }
 

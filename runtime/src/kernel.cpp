@@ -5,6 +5,7 @@
 #include <cstring>
 
 #include "ps3rt/profile.hpp"
+#include "ps3rt/timed_wait.hpp"
 #include "ps3rt/runtime.hpp"
 
 namespace ps3rt {
@@ -239,7 +240,7 @@ s32 KTimer::start(std::shared_ptr<KEventQueue> q, u64 source, u64 d1, u64 d2, u6
         next += period_us;
         if (next < now) next = now + period_us;
       } else {
-        cv_.wait_for(l, std::chrono::microseconds(next - now));
+        timed_wait(cv_, l, std::chrono::microseconds(next - now));
       }
     }
   });

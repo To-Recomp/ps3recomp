@@ -1,0 +1,6 @@
+# Screens of Tales of Symphonia (PS3, Japan: the Unisonant Pack's Symphonia, title id BLJS10231). Made with `mark` on Linux, `--time-scale 4`.
+# `dlg` is the controller-vibration question that follows START on the title (the game has no launcher: the opening movie, then the title); `school` is the
+# classroom where Lloyd can first be moved (the same picture as in the Chronicles, which this game's scene is a port of).
+# The game confirms with CIRCLE on a Japanese console, which ps3-run reports to a Japanese title id (--enter-button overrides).
+sig dlg 4 00000409090400000000132f311b000000000000001d000000000000031d000000000000021e1000000000000013070000000011111700000000000303060000
+sig school 8 323a43464c4c7952424d3e3d5f67955541553c3376898c5250597f7872919e5669646d6f84758654857c607274b0664a525a585965615746484c4b4c49524f41

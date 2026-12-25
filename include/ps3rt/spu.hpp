@@ -184,6 +184,7 @@ class Spu {
   bool rdch(u32 ch, u32& v);
   bool wrch(u32 ch, u32 v);
   u32 rchcnt(u32 ch);
+  u32 rchcnt_locked(u32 ch);
 
   // Reservation: true when the line reserved by the last getllar still holds the data read.
   bool reservation_intact();
@@ -232,6 +233,7 @@ class Spu {
   u64 dec_tb0_ = 0;
   bool dec_expired_seen_ = false;
   bool dec_armed_ = false;
+  u32 idle_polls_ = 0;  // consecutive channel count reads that found nothing: a polling SPU program is slowed down so it does not spin a host core
   std::atomic<bool> pause_req_{false};
   // MFC command parameters
   u32 mfc_lsa_ = 0, mfc_eah_ = 0, mfc_eal_ = 0, mfc_size_ = 0, mfc_tag_ = 0;

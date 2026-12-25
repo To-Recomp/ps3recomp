@@ -170,6 +170,9 @@ void profile_event(const char* what, unsigned long long a, unsigned long long b)
   if (g_timeline_on.load(std::memory_order_relaxed)) timeline_add(what, 0, 0, a, b);
 }
 
+std::atomic<unsigned long long> g_counts[2];
+void profile_count(int which) { g_counts[which].fetch_add(1, std::memory_order_relaxed); }
+
 bool profile_enabled() { return g_enabled.load(std::memory_order_relaxed); }
 
 void profile_call(const char* name, unsigned caller_lr, long long ns, unsigned long long arg0, unsigned long long result) {
@@ -242,6 +245,10 @@ void start_profile_report(double interval_s) {
         std::snprintf(b, sizeof b, " %s %.0f", n.c_str(), ms * 1000.0 / wall_ms);
         line += b;
       }
+      static unsigned long long c0 = 0, c1 = 0;
+      const unsigned long long n0 = g_counts[0].load(), n1 = g_counts[1].load();
+      std::fprintf(stderr, "[profile] SPU idle channel polls %.0f/s, throttled %.0f/s\n", (n0 - c0) * 1000.0 / wall_ms, (n1 - c1) * 1000.0 / wall_ms);
+      c0 = n0, c1 = n1;
       std::fprintf(stderr, "[profile] CPU ms per second by thread:%s | total %.0f (%.1f cores)\n", line.c_str(), total * 1000.0 / wall_ms, total / wall_ms);
       {  // library calls and syscalls that took more than 2 % of the interval on one thread, per call site
         struct Row { std::string thread, name; unsigned lr; CallAcc a; };

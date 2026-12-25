@@ -847,7 +847,9 @@ void SpursKernel::run_taskset(Spu& spu, Env& env, u32 spu_num, u32 wid) {
   env.dispatch(spu);
   if (env.pm_exit) return;
   for (;;) {
+    const auto t0 = std::chrono::steady_clock::now();
     const StopReason r = spu.run();
+    if (profile_enabled()) profile_call("spu task slice", env.taskset, std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count(), env.task_id, spu_num);
     if (r == StopReason::Stop && env.pm_exit) return;
     if (r == StopReason::Terminated) return;
     char b[200];
@@ -968,7 +970,9 @@ bool SpursKernel::Env::run_job(Spu& s, const SpursJob& j) {
   const u64 i0 = s.instructions();
   const auto t0 = std::chrono::steady_clock::now();
   const StopReason r = s.run();
-  g_job_ns += static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+  const long long job_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+  g_job_ns += static_cast<u64>(job_ns);
+  if (profile_enabled()) profile_call("spu job", ea_bin, job_ns, spu_num, s.instructions() - i0);
   g_job_insns += s.instructions() - i0;
   if (++g_jobs % 4000 == 0 && std::getenv("PS3RT_SPU_STATS")) print_job_stats();
   if (r == StopReason::Terminated) return false;

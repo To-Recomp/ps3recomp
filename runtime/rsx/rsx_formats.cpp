@@ -342,6 +342,30 @@ void surface_unpack_pixel(u32 f, const u8* s, u8 c[4]) {
   }
 }
 
+void surface_pack_run(u32 f, const u8* c, u8* d, u32 n) {
+  switch (f) {
+    case SURF_X8R8G8B8_Z8R8G8B8: for (u32 i = 0; i < n; ++i, c += 4, d += 4) { d[0] = 0; d[1] = c[0]; d[2] = c[1]; d[3] = c[2]; } break;
+    case SURF_X8R8G8B8_O8R8G8B8: for (u32 i = 0; i < n; ++i, c += 4, d += 4) { d[0] = 255; d[1] = c[0]; d[2] = c[1]; d[3] = c[2]; } break;
+    case SURF_A8R8G8B8: for (u32 i = 0; i < n; ++i, c += 4, d += 4) { d[0] = c[3]; d[1] = c[0]; d[2] = c[1]; d[3] = c[2]; } break;
+    case SURF_X8B8G8R8_Z8B8G8R8: for (u32 i = 0; i < n; ++i, c += 4, d += 4) { d[0] = 0; d[1] = c[2]; d[2] = c[1]; d[3] = c[0]; } break;
+    case SURF_X8B8G8R8_O8B8G8R8: for (u32 i = 0; i < n; ++i, c += 4, d += 4) { d[0] = 255; d[1] = c[2]; d[2] = c[1]; d[3] = c[0]; } break;
+    case SURF_A8B8G8R8: for (u32 i = 0; i < n; ++i, c += 4, d += 4) { d[0] = c[3]; d[1] = c[2]; d[2] = c[1]; d[3] = c[0]; } break;
+    case SURF_B8: for (u32 i = 0; i < n; ++i, c += 4, ++d) d[0] = c[2]; break;
+    default: for (u32 i = 0; i < n; ++i) surface_pack_pixel(f, c + 4 * i, d + i * surface_color_bytes(f)); break;
+  }
+}
+
+void surface_unpack_run(u32 f, const u8* s, u8* c, u32 n) {
+  switch (f) {
+    case SURF_X8R8G8B8_Z8R8G8B8: case SURF_X8R8G8B8_O8R8G8B8: for (u32 i = 0; i < n; ++i, s += 4, c += 4) px8(c, s[1], s[2], s[3], 255); break;
+    case SURF_A8R8G8B8: for (u32 i = 0; i < n; ++i, s += 4, c += 4) px8(c, s[1], s[2], s[3], s[0]); break;
+    case SURF_X8B8G8R8_Z8B8G8R8: case SURF_X8B8G8R8_O8B8G8R8: for (u32 i = 0; i < n; ++i, s += 4, c += 4) px8(c, s[3], s[2], s[1], 255); break;
+    case SURF_A8B8G8R8: for (u32 i = 0; i < n; ++i, s += 4, c += 4) px8(c, s[3], s[2], s[1], s[0]); break;
+    case SURF_B8: for (u32 i = 0; i < n; ++i, ++s, c += 4) px8(c, 0, 0, s[0], 255); break;
+    default: for (u32 i = 0; i < n; ++i) surface_unpack_pixel(f, s + i * surface_color_bytes(f), c + 4 * i); break;
+  }
+}
+
 u32 surface_pixel_offset(bool swizzled, u32 x, u32 y, u32 w, u32 h, u32 pitch, u32 bpp) {
   if (!swizzled) return y * pitch + x * bpp;
   return morton_index(x, y, 0, w, h, 1) * bpp;

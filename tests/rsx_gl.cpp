@@ -1,8 +1,10 @@
 // End to end tests of the RSX through an offscreen OpenGL context: hand built command streams and microcode, pixels compared with hand
 // computed values. SKIPs (exit 77) when no OpenGL 4.3 context can be created.
+#include "rsx_backend.hpp"
 #include "rsx_harness.hpp"
 
 using namespace rsxtest;
+using ps3rt::rsx::g_rsx_stats;
 
 static u32 fbits(float v) { u32 b; std::memcpy(&b, &v, 4); return b; }
 
@@ -197,6 +199,54 @@ int main() {
     CHECK_PX(fb, 0, 0, 230, 26, 77, 255, 1);
     CHECK_PX(fb, 3, 3, 230, 26, 77, 255, 1);
     CHECK_EQ(h.mem.r32(map::kRsxLocal + 0x200000), 0u);  // the guest memory of A was not touched by the host render target
+    h.method(NV4097_SET_VERTEX_DATA_ARRAY_FORMAT + 8 * 4, 0);
+    h.submit();
+  }
+
+  // ---------------------------------------------------------------- a texture that is the lower rows of a render target: the GPU copies them, the target is not written back
+  {
+    h.set_surface(0x600000, 4 * 4, 4, 4);
+    h.method(NV4097_SET_COLOR_CLEAR_VALUE, 0xFF336699);  // rows 0..3: A R G B
+    h.method(NV4097_CLEAR_SURFACE, 0xF0);
+    h.method(NV4097_SET_SCISSOR_HORIZONTAL, 0 | (4u << 16));
+    h.method(NV4097_SET_SCISSOR_VERTICAL, 2 | (2u << 16));  // rows 2 and 3 only
+    h.method(NV4097_SET_COLOR_CLEAR_VALUE, 0xFFE0A010);
+    h.method(NV4097_CLEAR_SURFACE, 0xF0);
+    h.submit();
+    // pass 2: a 4x2 pitch-16 texture whose first byte is row 2 of the target (offset 0x600000 + 2 * 16), drawn into a 4x2 surface
+    h.set_surface(0x700000, 4 * 4, 4, 2);
+    h.method(NV4097_SET_COLOR_CLEAR_VALUE, 0);
+    h.method(NV4097_CLEAR_SURFACE, 0xF0);
+    h.upload_vp({vp_mov_input(0, 0), vp_mov_input(7, 8, true)}, 1u << 14);
+    FpWords f;
+    fp_inst(f, fdst(0x17, 0, kXYZW, true, 4, 0), fsrc(1), fsrc12(0), fsrc12(0));
+    h.use_fp(f);
+    h.texture0(0x600000 + 2 * 16, 4, 2, 16);
+    const u32 v = h.alloc_data(64), uv = h.alloc_data(32);
+    h.put_floats(v, {-1, 1, 0, 1, 1, 1, 0, 1, -1, -1, 0, 1, 1, -1, 0, 1});
+    h.put_floats(uv, {0, 0, 1, 0, 0, 1, 1, 1});
+    h.array(0, VTX_F, 4, 16, v);
+    h.array(8, VTX_F, 2, 8, uv);
+    const u64 copies = g_rsx_stats.tex_gpu_copies;
+    h.draw_arrays(6, 0, 4);
+    h.submit();
+    CHECK(h.surface(0x700000, fb));
+    CHECK_PX(fb, 0, 0, 0xE0, 0xA0, 0x10, 255, 0);  // rows 2..3 of the target, not rows 0..1 (0x33, 0x66, 0x99)
+    CHECK_PX(fb, 3, 1, 0xE0, 0xA0, 0x10, 255, 0);
+    CHECK_EQ(g_rsx_stats.tex_gpu_copies, copies + 1);
+    CHECK_EQ(h.mem.r32(map::kRsxLocal + 0x600000 + 2 * 16), 0u);  // the target stayed on the GPU: no write-back to guest memory
+    // the target changes: the next draw sees the new rows, not the copy made before
+    h.set_surface(0x600000, 4 * 4, 4, 4);
+    h.method(NV4097_SET_SCISSOR_HORIZONTAL, 0 | (4u << 16));
+    h.method(NV4097_SET_SCISSOR_VERTICAL, 2 | (2u << 16));
+    h.method(NV4097_SET_COLOR_CLEAR_VALUE, 0xFF102030);
+    h.method(NV4097_CLEAR_SURFACE, 0xF0);
+    h.set_surface(0x700000, 4 * 4, 4, 2);
+    h.draw_arrays(6, 0, 4);
+    h.submit();
+    CHECK(h.surface(0x700000, fb));
+    CHECK_PX(fb, 2, 1, 0x10, 0x20, 0x30, 255, 0);
+    CHECK_EQ(g_rsx_stats.tex_gpu_copies, copies + 2);
     h.method(NV4097_SET_VERTEX_DATA_ARRAY_FORMAT + 8 * 4, 0);
     h.submit();
   }

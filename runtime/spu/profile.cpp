@@ -4,6 +4,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <mutex>
@@ -41,18 +42,45 @@ struct CallKey {
   bool operator<(const CallKey& o) const { return name != o.name ? name < o.name : lr < o.lr; }
 };
 struct CallAcc {
-  unsigned long long calls = 0, ns = 0, longest = 0;
+  unsigned long long calls = 0, ns = 0, longest = 0, arg0 = 0;
 };
 struct ThreadTally {
   std::mutex m;
   std::string thread;
   std::map<CallKey, CallAcc> calls;
 };
+// ---- timeline window (PS3RT_TIMELINE) ----
+struct TlEvent {
+  long long t_ns;     // end of the call / moment of the event, since the process started recording
+  long long dur_ns;
+  const char* name;
+  unsigned lr;
+  unsigned long long a, b;
+  char thread[12];
+};
+std::atomic<bool> g_timeline_on{false};
+std::atomic<size_t> g_tl_n{0};
+std::vector<TlEvent> g_tl;  // sized once before the window opens
+std::chrono::steady_clock::time_point g_tl_t0;
+thread_local char t_name[16] = {};
+
+void timeline_add(const char* name, unsigned lr, long long dur_ns, unsigned long long a, unsigned long long b) {
+  const size_t i = g_tl_n.fetch_add(1, std::memory_order_relaxed);
+  if (i >= g_tl.size()) return;
+  TlEvent& e = g_tl[i];
+  e.t_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - g_tl_t0).count();
+  e.dur_ns = dur_ns;
+  e.name = name;
+  e.lr = lr;
+  e.a = a;
+  e.b = b;
+  std::memcpy(e.thread, t_name, 11);
+  e.thread[11] = 0;
+}
+
 std::mutex g_tallies_m;
 std::vector<ThreadTally*> g_tallies;  // never freed: threads come and go, a table costs a few hundred bytes
 thread_local ThreadTally* t_tally = nullptr;
-thread_local char t_name[16] = {};
-
 struct Sample {
   std::string name;
   double cpu_ms = 0;  // accumulated CPU time of one thread (user + kernel)
@@ -138,9 +166,14 @@ void set_thread_name(const char* name) {
 #endif
 }
 
+void profile_event(const char* what, unsigned long long a, unsigned long long b) {
+  if (g_timeline_on.load(std::memory_order_relaxed)) timeline_add(what, 0, 0, a, b);
+}
+
 bool profile_enabled() { return g_enabled.load(std::memory_order_relaxed); }
 
-void profile_call(const char* name, unsigned caller_lr, long long ns) {
+void profile_call(const char* name, unsigned caller_lr, long long ns, unsigned long long arg0, unsigned long long result) {
+  if (g_timeline_on.load(std::memory_order_relaxed) && (ns >= 20000 || std::strncmp(name, "cellGcm", 7) == 0)) timeline_add(name, caller_lr, ns, arg0, result);
   if (!t_tally) {
     t_tally = new ThreadTally;
     std::lock_guard<std::mutex> lk(g_tallies_m);
@@ -150,6 +183,7 @@ void profile_call(const char* name, unsigned caller_lr, long long ns) {
   t_tally->thread = t_name;
   CallAcc& a = t_tally->calls[CallKey{name, caller_lr}];
   ++a.calls;
+  a.arg0 = arg0;
   a.ns += static_cast<unsigned long long>(ns);
   a.longest = std::max<unsigned long long>(a.longest, static_cast<unsigned long long>(ns));
 }
@@ -159,8 +193,30 @@ void start_profile_report(double interval_s) {
   if (started.exchange(true)) return;
   g_enabled = true;
   if (!(interval_s > 0)) interval_s = 1.0;
-  std::thread([interval_s] {
+  double tl_from = -1, tl_ms = 0;
+  if (const char* e = std::getenv("PS3RT_TIMELINE")) std::sscanf(e, "%lf:%lf", &tl_from, &tl_ms);
+  std::thread([interval_s, tl_from, tl_ms] {
     set_thread_name("profile");
+    if (tl_from >= 0 && tl_ms > 0) {
+      std::thread([tl_from, tl_ms] {
+        set_thread_name("timeline");
+        std::this_thread::sleep_for(std::chrono::duration<double>(tl_from));
+        g_tl.assign(1u << 20, TlEvent{});
+        g_tl_n = 0;
+        g_tl_t0 = std::chrono::steady_clock::now();
+        g_timeline_on = true;
+        std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(tl_ms));
+        g_timeline_on = false;
+        const size_t n = std::min(g_tl_n.load(), g_tl.size());
+        std::sort(g_tl.begin(), g_tl.begin() + n, [](const TlEvent& x, const TlEvent& y) { return x.t_ns - x.dur_ns < y.t_ns - y.dur_ns; });
+        std::fprintf(stderr, "[timeline] %zu events in %.0f ms (start of call, thread, what, duration, call site, first argument, result)\n", n, tl_ms);
+        for (size_t i = 0; i < n; ++i) {
+          const TlEvent& e = g_tl[i];
+          std::fprintf(stderr, "[timeline] %10.3f ms %-8s %-28s %8.3f ms lr 0x%08x a 0x%llx b 0x%llx\n", (e.t_ns - e.dur_ns) / 1e6, e.thread, e.name, e.dur_ns / 1e6, e.lr, e.a, e.b);
+        }
+        std::fflush(stderr);
+      }).detach();
+    }
     using clock = std::chrono::steady_clock;
     auto prev = sample_threads();
     auto t0 = clock::now();
@@ -203,8 +259,8 @@ void start_profile_report(double interval_s) {
         }
         std::sort(rows.begin(), rows.end(), [](const Row& x, const Row& y) { return x.a.ns > y.a.ns; });
         for (size_t i = 0; i < rows.size() && i < 8; ++i)
-          std::fprintf(stderr, "[profile call] %-7s %-34s lr 0x%08x: %6.0f ms/s in %llu calls (longest %.2f ms)\n", rows[i].thread.c_str(), rows[i].name.c_str(), rows[i].lr,
-                       rows[i].a.ns / 1e6 * 1000.0 / wall_ms, rows[i].a.calls, rows[i].a.longest / 1e6);
+          std::fprintf(stderr, "[profile call] %-7s %-34s lr 0x%08x: %6.0f ms/s in %llu calls (longest %.2f ms, r3 0x%llx)\n", rows[i].thread.c_str(), rows[i].name.c_str(), rows[i].lr,
+                       rows[i].a.ns / 1e6 * 1000.0 / wall_ms, rows[i].a.calls, rows[i].a.longest / 1e6, rows[i].a.arg0);
       }
       prev = std::move(cur);
       t0 = now;

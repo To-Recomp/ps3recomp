@@ -5,6 +5,7 @@
 
 #include "ps3rt/profile.hpp"
 #include "ps3rt/spu.hpp"
+#include "ps3rt/timed_wait.hpp"
 
 namespace ps3rt::spu {
 
@@ -381,7 +382,7 @@ s32 SpuSystem::group_join(u32 id, JoinResult* out, u64 timeout_us) {
     return !gg || (gg->state == GroupState::Initialized && gg->join_state != 0);
   };
   if (timeout_us) {
-    if (!cv_.wait_for(lk, std::chrono::microseconds(timeout_us), done)) return LV2_ETIMEDOUT;
+    if (!timed_wait(cv_, lk, std::chrono::microseconds(timeout_us), done)) return LV2_ETIMEDOUT;
   } else {
     cv_.wait(lk, done);
   }

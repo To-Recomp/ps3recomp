@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "ps3rt/host.hpp"
+#include "ps3rt/timed_wait.hpp"
 #include "ps3rt/types.hpp"
 
 namespace ps3rt {
@@ -171,7 +172,7 @@ bool wait_for_us(std::condition_variable& cv, std::unique_lock<std::mutex>& lk, 
     cv.wait(lk, pred);
     return true;
   }
-  return cv.wait_for(lk, std::chrono::microseconds(scaled_host_us(timeout_us)), pred);
+  return timed_wait(cv, lk, std::chrono::microseconds(scaled_host_us(timeout_us)), pred);
 }
 
 }  // namespace ps3rt

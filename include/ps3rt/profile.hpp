@@ -16,7 +16,12 @@ bool profile_enabled();
 
 // Adds one call of the library function or syscall `name` made from guest address `caller_lr` that took `ns` nanoseconds to the calling thread's
 // tally; the report prints the entries that kept a thread busy or blocked for more than 2 % of the interval (`calls` of the interval, total ms,
-// longest call), so a game thread that spends its frame in sys_timer_usleep, an event wait or a semaphore shows up with its call site.
-void profile_call(const char* name, unsigned caller_lr, long long ns);
+// longest call, first argument of the last call: the time asked of a sleep, the object waited on), so a game thread that spends its frame in sys_timer_usleep, an event wait or a semaphore shows up with its call site.
+void profile_call(const char* name, unsigned caller_lr, long long ns, unsigned long long arg0 = 0, unsigned long long result = 0);
+
+// Frame timeline: PS3RT_TIMELINE=<from seconds>:<length ms> records, for that window of the run, every library call or syscall that lasted 20 us or more
+// (thread, name, call site, duration, first argument, result) and the events the RSX and the flip commands raise (`vblank`, `flip queued`, `flip executed`, `flip done`),
+// and prints them in time order when the window ends: who waits for whom in one frame. One event costs a few tens of nanoseconds; nothing is recorded outside the window.
+void profile_event(const char* what, unsigned long long a = 0, unsigned long long b = 0);
 
 }  // namespace ps3rt

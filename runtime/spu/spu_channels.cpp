@@ -4,6 +4,7 @@
 #include <cstdlib>
 
 #include "ps3rt/spu.hpp"
+#include "ps3rt/timed_wait.hpp"
 
 namespace ps3rt::spu {
 
@@ -149,7 +150,7 @@ bool Spu::wait_out_mbox(u32& v, u64 timeout_us) {
   std::unique_lock<std::mutex> lk(m_);
   auto pred = [&] { return out_valid_; };
   if (timeout_us) {
-    if (!cv_.wait_for(lk, std::chrono::microseconds(timeout_us), pred)) return false;
+    if (!timed_wait(cv_, lk, std::chrono::microseconds(timeout_us), pred)) return false;
   } else {
     cv_.wait(lk, pred);
   }
@@ -228,7 +229,7 @@ bool Spu::wait_locked(std::unique_lock<std::mutex>& lk, const std::function<bool
   // Some conditions (reservation lost, decrementer) have no wake-up source: poll with a short timeout.
   while (!pred()) {
     if (stop_req_.load()) return false;
-    cv_.wait_for(lk, std::chrono::microseconds(500));
+    timed_wait(cv_, lk, std::chrono::microseconds(500));
   }
   return !stop_req_.load();
 }

@@ -4,6 +4,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__))
+#include <immintrin.h>
+#endif
 
 #include "ps3rt/spu.hpp"
 #include "ps3rt/timed_wait.hpp"
@@ -77,7 +80,7 @@ inline void st_q(u8* ls, u32 la, const Quad& q) {
 
 // shufb: every byte of the control selects a byte of ra:rb (0..31) or a constant. The registers are reversed, so the byte `c & 31` of the
 // concatenation is raw[(c & 31) ^ 15] of the raw bytes of ra followed by those of rb.
-inline Quad shufb(const Quad& A, const Quad& B, const Quad& C) {
+inline Quad shufb_scalar(const Quad& A, const Quad& B, const Quad& C) {
   u8 raw[32];
   std::memcpy(raw, A.b_, 16);
   std::memcpy(raw + 16, B.b_, 16);
@@ -89,6 +92,40 @@ inline Quad shufb(const Quad& A, const Quad& B, const Quad& C) {
     o.b_[j] = v;
   }
   return o;
+}
+
+#if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__))
+#define PS3RT_SHUFB_SSSE3 1
+// Same selection with two pshufb: the index (c ^ 15) & 31 picks from ra (bit 4 clear) or rb, the constants come from the top three bits of c.
+__attribute__((target("ssse3"))) Quad shufb_ssse3(const Quad& A, const Quad& B, const Quad& C) {
+  const __m128i a = _mm_load_si128(reinterpret_cast<const __m128i*>(A.b_));
+  const __m128i b = _mm_load_si128(reinterpret_cast<const __m128i*>(B.b_));
+  const __m128i c = _mm_load_si128(reinterpret_cast<const __m128i*>(C.b_));
+  const __m128i idx = _mm_and_si128(_mm_xor_si128(c, _mm_set1_epi8(15)), _mm_set1_epi8(31));
+  const __m128i high = _mm_and_si128(idx, _mm_set1_epi8(16));                       // 16: the byte comes from rb
+  const __m128i ia = _mm_or_si128(idx, _mm_slli_epi16(_mm_and_si128(high, _mm_set1_epi8(16)), 3));  // bit 7: zero that lane
+  const __m128i ib = _mm_or_si128(_mm_and_si128(idx, _mm_set1_epi8(15)), _mm_slli_epi16(_mm_xor_si128(high, _mm_set1_epi8(16)), 3));
+  __m128i res = _mm_or_si128(_mm_shuffle_epi8(a, ia), _mm_shuffle_epi8(b, ib));
+  const __m128i m7 = _mm_cmpgt_epi8(_mm_setzero_si128(), c);                        // control byte 10x, 110 or 111: a constant
+  const __m128i t6 = _mm_cmpeq_epi8(_mm_and_si128(c, _mm_set1_epi8(0x40)), _mm_set1_epi8(0x40));
+  const __m128i t5 = _mm_cmpeq_epi8(_mm_and_si128(c, _mm_set1_epi8(0x20)), _mm_set1_epi8(0x20));
+  const __m128i spec = _mm_and_si128(t6, _mm_xor_si128(_mm_set1_epi8(static_cast<char>(0xFF)), _mm_and_si128(t5, _mm_set1_epi8(0x7F))));  // 00, FF (110), 80 (111)
+  res = _mm_or_si128(_mm_and_si128(m7, spec), _mm_andnot_si128(m7, res));
+  Quad o;
+  _mm_store_si128(reinterpret_cast<__m128i*>(o.b_), res);
+  return o;
+}
+inline bool have_ssse3() {
+  static const bool v = __builtin_cpu_supports("ssse3");
+  return v;
+}
+#endif
+
+inline Quad shufb(const Quad& A, const Quad& B, const Quad& C) {
+#ifdef PS3RT_SHUFB_SSSE3
+  if (LIKELY(have_ssse3())) return shufb_ssse3(A, B, C);
+#endif
+  return shufb_scalar(A, B, C);
 }
 
 inline u32 clz32(u32 v) {

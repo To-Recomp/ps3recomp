@@ -1,0 +1,133 @@
+# Tales of Symphonia Chronicles (PS3, USA BLUS31172 and Europe BLES01864; the saves are NPEB01389 on both), fresh user data: launcher -> Symphonia -> New Game -> classroom -> out of the
+# classroom (Genis and Colette join, the hole in the wall, the school corridor and its exit) -> Iselia (Frank, Genis, Colette) -> the Memory Circle: the game's own save (stand on the
+# circle, CROSS). Follows the screen; every walk without a screen of its own is a `retry` block checked against the screen it must end at (the classroom after the scene with Genis
+# and Colette, the school corridor), so a slower or faster machine only repeats or waits longer; the run ends with exit code 3 if a block fails every pass.
+# Run: ps3-run <PS3_GAME> --headless --pad-clock flips --time-scale 4 --user-dir <dir> --script this-file --exit-after 3000
+include symphonia-chronicles-screens.txt
+autoshot shots/auto 10
+waitfor launch timeout 120
+mark launch
+tap CROSS 0.3 3 until !launch timeout 60
+mark started
+tap START 0.3 2 until dlg timeout 200
+mark dlg
+tap CROSS 0.3 3 until thanks timeout 400
+mark thanks
+tap CROSS 0.15 2 until school timeout 1500
+mark school
+shot shots/01-classroom.png
+wait 5
+# to the left wall: Lloyd walks out along the front of the desks to the door (Genis stops him: "Where are you going?"), the scene with Genis and Colette ends with
+# Lloyd free in the classroom (`party`)
+retry 3 until party timeout 30
+stick 0 128 14
+stick 128 0 6
+stick 0 128 8
+stick 128 0 8
+stick 0 128 8
+stick 0 255 6
+stick 0 128 6
+tap CROSS 0.3 2 for 100
+endretry
+mark party
+shot shots/02-party-joined.png
+# the hole in the wall (CROSS at the "examine" prompt: Colette gets her title); Lloyd faces up first
+stick 128 0 0.6
+tap CROSS 0.3 2 for 30
+shot shots/03-hole.png
+tap CROSS 0.3 2 for 30
+# the door to the school corridor: down-left, left, until the corridor shows (a press of CROSS closes an "examine" text if one was opened)
+retry 4 until corr0,corr1,corr2 timeout 10
+stick 0 255 1
+stick 0 128 6
+tap CROSS 0.3 2 for 1
+stick 0 255 1
+stick 0 128 6
+tap CROSS 0.3 2 for 1
+stick 0 255 1
+stick 0 128 6
+tap CROSS 0.3 2 for 1
+endretry
+mark corridor
+shot shots/04-corridor.png
+wait 1
+# the exit is at the near end of the corridor
+stick 128 255 12
+stick 255 255 6
+tap CROSS 0.3 2 for 6
+mark outside
+wait 20
+# Iselia: Frank, Genis and Colette talk; the dialogs need CROSS, until Lloyd is free in front of his house (`village`)
+tap CROSS 0.3 2 for 40
+shot shots/05-village-talk.png
+tap CROSS 0.3 2 until village timeout 120
+mark village
+shot shots/06-village.png
+# right, past the Memory Circle, to where the camera stops; then back left in small steps (the circle is small) with CROSS after each: the first press shows the explanation
+# of the Memory Circle, a later one saves (the bar "circle: save" shows on the circle)
+walk 255 128 until jlimit timeout 40
+wait 1
+stick 0 40 0.1
+wait 1.2
+tap CROSS 0.2 1 for 1
+wait 1
+stick 0 40 0.1
+wait 1.2
+tap CROSS 0.2 1 for 1
+wait 1
+stick 0 40 0.1
+wait 1.2
+tap CROSS 0.2 1 for 1
+wait 1
+stick 0 40 0.1
+wait 1.2
+tap CROSS 0.2 1 for 1
+wait 1
+stick 0 40 0.1
+wait 1.2
+tap CROSS 0.2 1 for 1
+wait 1
+stick 0 40 0.1
+wait 1.2
+tap CROSS 0.2 1 for 1
+wait 1
+stick 0 40 0.1
+wait 1.2
+tap CROSS 0.2 1 for 1
+wait 1
+stick 0 40 0.1
+wait 1.2
+tap CROSS 0.2 1 for 1
+wait 1
+stick 0 40 0.1
+wait 1.2
+tap CROSS 0.2 1 for 1
+wait 1
+stick 0 40 0.1
+wait 1.2
+tap CROSS 0.2 1 for 1
+wait 1
+stick 0 40 0.1
+wait 1.2
+tap CROSS 0.2 1 for 1
+wait 1
+stick 0 40 0.1
+wait 1.2
+tap CROSS 0.2 1 for 1
+wait 1
+stick 0 40 0.1
+wait 1.2
+tap CROSS 0.2 1 for 1
+wait 1
+stick 0 40 0.1
+wait 1.2
+tap CROSS 0.2 1 for 1
+wait 1
+waitfor jprompt timeout 10
+mark circle
+shot shots/07-memory-circle.png
+tap CROSS 0.3 2 for 4
+wait 6
+mark saved
+shot shots/08-saved.png
+quit

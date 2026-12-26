@@ -6,6 +6,8 @@ Front end (SELF-derived ELF/PRX loader, PPC64 + VMX recompiler, SPU), run-time (
 
 Bring your own game: nothing derived from a game is stored in this repository, and no decryption code or key is either. The player supplies an already decrypted game (see `docs/INPUT.md`).
 
+Regions: Tales of Symphonia Chronicles USA and Europe (also the Europe + Graces f bundle) and the Japanese Unisonant Pack's Symphonia; how to prepare each is in `docs/INPUT.md`, what was run in `docs/WINDOWS.md`.
+
 Status: loader, PPU front end and run-time in progress. See `CONTEXT.md` for the vocabulary and rules.
 
 ## Front end (`ppu/`, `src/`, `tools/`)
@@ -130,7 +132,7 @@ for libraries not exercised by a test (they follow the public SDK headers), beha
 ## SPU and SPURS (`runtime/spu/`, library `ps3rt_spu`)
 
 An SPU interpreter (full ISA, channels, MFC with DMA lists and atomics), the lv2 SPU thread group layer (`sys_spu_*`) and a SPURS implementation: the cellSpurs library is HLE'd on guest memory and
-the game's own SPU task images run on the interpreter under a host implementation of the SPURS kernel and taskset policy module. Findings, design and open issues (job queues and `CellSpursQueue`
+the game's own SPU task images run (translated ahead of time by `ps3-gen`, interpreter for everything else) under a host implementation of the SPURS kernel and taskset policy module. Findings, design and open issues (job queues and `CellSpursQueue`
 contents are not modelled and stop with a message) are in `docs/SPU.md`. Tests: `spu_test_isa`, `spu_test_mfc`, `spu_test_system`, `spu_test_spurs` (`ctest -R spu_test`).
 
 ## RSX (`runtime/rsx/`, library `ps3rt_rsx`)

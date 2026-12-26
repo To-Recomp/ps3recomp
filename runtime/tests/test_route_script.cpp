@@ -1,4 +1,6 @@
 // Route scripts: screen signatures and the script grammar, with values computed by hand.
+#include <filesystem>
+#include <fstream>
 #include <vector>
 
 #include "check.hpp"
@@ -86,6 +88,21 @@ int main() {
   CHECK(!parse_script("tap CROSS 0.3 2 for 0\n", fx, err));
   CHECK(!parse_script("tap CROSS 0.5 0.5 for 9\n", fx, err));
 
+  // retry ... endretry: the block's steps are run again until the screen shows; blocks nest, each endretry knows its retry and the reverse
+  Script rt;
+  CHECK(parse_script("sig white 3 " + w + "\nretry 3 until white timeout 20\nstick 0 128 5\nretry 2 until !white timeout 4\npress CROSS 0.1\nendretry\nendretry\nquit\n", rt, err));
+  CHECK(rt.steps.size() == 7 && rt.steps[0].kind == Step::Retry && rt.steps[0].attempts == 3 && rt.steps[0].timeout == 20 && rt.steps[0].match == 5);
+  CHECK(rt.steps[2].kind == Step::Retry && rt.steps[2].match == 4 && rt.steps[4].kind == Step::EndRetry && rt.steps[4].match == 2 && rt.steps[4].attempts == 2 &&
+        rt.steps[4].timeout == 4 && rt.steps[4].cond.negate);
+  CHECK(rt.steps[5].kind == Step::EndRetry && rt.steps[5].match == 0 && rt.steps[5].attempts == 3 && rt.steps[5].cond.names[0] == "white" && rt.open_retries.empty());
+  CHECK(!parse_script("sig white 3 " + w + "\nretry 3 until white timeout 20\npress CROSS 0.1\n", rt, err) && err.find("line 2") != std::string::npos &&
+        err.find("endretry") != std::string::npos);
+  CHECK(!parse_script("endretry\n", rt, err) && err.find("line 1") != std::string::npos);
+  CHECK(!parse_script("sig white 3 " + w + "\nretry 0 until white timeout 20\nendretry\n", rt, err));
+  CHECK(!parse_script("sig white 3 " + w + "\nretry 2 until white\nendretry\n", rt, err));
+  // a parse that fails leaves no open block behind for the next script parsed into the same object
+  CHECK(parse_script("sig white 3 " + w + "\nwait 1\n", rt, err) && rt.open_retries.empty());
+
   // tolerance 3 around white: a frame 2 off every cell is at distance 2 and matches, one 4 off is at distance 4 and does not
   Script one;
   CHECK(parse_script("sig white 3 " + w + "\nwaitfor white timeout 1\nwaitfor !white timeout 1\n", one, err));
@@ -108,6 +125,26 @@ int main() {
   CHECK(!parse_script("sig a 3 " + w + " 0 0 9 8\nwaitfor a timeout 1\n", rg, err) && err.find("X0 Y0 X1 Y1") != std::string::npos);
   CHECK(!parse_script("sig a 3 " + w + " 4 0 4 8\n", rg, err));
   CHECK(!parse_script("sig a 3 " + w + " 0 0 8\n", rg, err));
+
+  // include: the screens of a game in one file, found relative to the including script, nested one level, steps and signatures kept in order
+  {
+    namespace fs = std::filesystem;
+    const fs::path d = fs::temp_directory_path() / "ps3rt_route_include_test";
+    fs::remove_all(d);
+    fs::create_directories(d / "sub");
+    std::ofstream(d / "screens.txt") << "sig white 3 " << w << "\nwait 1\n";
+    std::ofstream(d / "sub" / "outer.txt") << "include ../screens.txt\nsig other 5 " << w << "\n";
+    std::ofstream(d / "loop.txt") << "include loop.txt\n";
+    Script inc;
+    CHECK(parse_script("include sub/outer.txt\nwaitfor white,other timeout 1\n", inc, err, d.string()));
+    CHECK(inc.sigs.count("white") && inc.sigs.count("other") && inc.sigs["other"].tolerance == 5);
+    CHECK(inc.steps.size() == 2 && inc.steps[0].kind == Step::Wait && inc.steps[1].kind == Step::WaitFor);
+    Script bad2;
+    CHECK(!parse_script("include loop.txt\n", bad2, err, d.string()) && err.find("nested") != std::string::npos);
+    CHECK(!parse_script("include missing.txt\n", bad2, err, d.string()) && err.find("missing.txt") != std::string::npos);
+    CHECK(!parse_script("include\n", bad2, err, d.string()));
+    fs::remove_all(d);
+  }
 
   // errors name the line
   Script bad;

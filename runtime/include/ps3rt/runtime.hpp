@@ -44,10 +44,14 @@ struct Config {
   std::string nids_file;      // optional name list for log output
   u32 video_width = 1280;
   u32 video_height = 720;
-  s32 language = 1;           // CELL_SYSUTIL_LANG_ENGLISH_US
+  s32 language = -1;          // CELL_SYSUTIL_LANG_* reported to the game; -1: the console default of the title's region (Japanese for a J title id, else English US)
+  s32 enter_button = -1;      // CELL_SYSUTIL_ENTER_BUTTON_ASSIGN_*: 0 circle, 1 cross; -1: the console default of the region (circle for a J title id, else cross)
   std::string nickname = "ps3rt";
   std::string title_id;       // taken from PARAM.SFO when empty
 };
+
+// CELL_SYSUTIL_LICENSE_AREA_* of a title id (region letter: J 0, U 1, E 2, A or H 3, K 4; unknown 0).
+s32 license_area_of(const std::string& title_id);
 
 // sys_process_param_t of the executable.
 struct ProcessParam {
@@ -136,6 +140,8 @@ class Runtime {
   std::string report(size_t top = 200);
 
   std::string game_title_id() const { return title_id_; }
+  s32 system_language() const;      // cfg.language, or the region default
+  s32 enter_button_assign() const;  // cfg.enter_button, or the region default
   void set_title_id(const std::string& t) { title_id_ = t; }
   u64 syscall_count() const { return syscalls_.load(); }
   std::atomic<u64>& syscall_counter() { return syscalls_; }

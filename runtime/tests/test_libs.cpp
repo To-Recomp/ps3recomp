@@ -143,6 +143,33 @@ int main() {
     t.hle(x, "cellSysutilGetSystemParamInt", 0x0112, v);
     CHECK_EQ(m.r32(v), 1u);  // enter = cross
     CHECK_EQ(static_cast<u32>(t.hle(x, "cellSysutilGetSystemParamInt", 0x9999, v)), 0x8002b102u);
+    // license area follows the region letter of the title id: BLJS J, BLUS A, BLES E, NPEB E, BCAS/NPHB Asia, BLKS Korea
+    const std::pair<const char*, u32> areas[] = {{"BLJS00001", 0}, {"NPJB00420", 0}, {"BLUS31172", 1}, {"BLES01864", 2}, {"NPEB01389", 2}, {"BCAS20001", 3}, {"NPHB00001", 3}, {"BLKS20001", 4}, {"", 0}};
+    for (const auto& ar : areas) {
+      t.rt->set_title_id(ar.first);
+      t.hle(x, "cellSysutilGetSystemParamInt", 0x0122, v);
+      CHECK_EQ(m.r32(v), ar.second);
+    }
+    // language and enter button: a J title id boots as a Japanese console does (Japanese, circle confirms); anything else English, cross; options win
+    t.rt->set_title_id("BLJS10231");
+    t.hle(x, "cellSysutilGetSystemParamInt", 0x0111, v);
+    CHECK_EQ(m.r32(v), 0u);
+    t.hle(x, "cellSysutilGetSystemParamInt", 0x0112, v);
+    CHECK_EQ(m.r32(v), 0u);
+    t.rt->cfg.language = 1;
+    t.rt->cfg.enter_button = 1;
+    t.hle(x, "cellSysutilGetSystemParamInt", 0x0111, v);
+    CHECK_EQ(m.r32(v), 1u);
+    t.hle(x, "cellSysutilGetSystemParamInt", 0x0112, v);
+    CHECK_EQ(m.r32(v), 1u);
+    t.rt->cfg.language = -1;
+    t.rt->cfg.enter_button = -1;
+    t.rt->set_title_id("BLES01864");
+    t.hle(x, "cellSysutilGetSystemParamInt", 0x0111, v);
+    CHECK_EQ(m.r32(v), 1u);
+    t.hle(x, "cellSysutilGetSystemParamInt", 0x0112, v);
+    CHECK_EQ(m.r32(v), 1u);
+    t.rt->set_title_id("");
     const ea_t nick = t.alloc(0x80);
     t.hle(x, "cellSysutilGetSystemParamString", 0x0113, nick, 0x80);
     CHECK(m.read_cstr(nick) == "ps3rt");

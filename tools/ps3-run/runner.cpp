@@ -65,7 +65,8 @@ void usage() {
                "  --watch ADDR[:LEN]  report every guest read/write of the range with the guest call stack (repeatable; page protection)\n"
                "  --trace-syscalls    log every lv2 syscall and its result\n"
                "  --nids <file>       name list for log output (default: config/nids.txt of the source tree when present)\n"
-               "  --lang <n>          CELL_SYSUTIL_LANG_* value reported to the game (default 1, English US)\n"
+               "  --lang <n>          CELL_SYSUTIL_LANG_* value reported to the game (default: Japanese for a Japanese title id, else 1, English US)\n"
+               "  --enter-button <n>  0 circle, 1 cross confirms in the game (default: circle for a Japanese title id, else cross)\n"
                "  --audio-wav FILE    record what the audio mixer delivers (32-bit float stereo 48 kHz WAV) and print peak/RMS/non-silent seconds at the end;\n"
                "                      works with --headless\n"
                "  --audio-stats       print the audio numbers (peak, RMS, seconds above -60 dBFS) at the end and every 30 s\n"
@@ -168,7 +169,8 @@ bool load_script(const std::string& path, route::Script& script) {
   std::stringstream text;
   text << in.rdbuf();
   std::string err;
-  if (!route::parse_script(text.str(), script, err)) {
+  const size_t slash = path.find_last_of("/\\");
+  if (!route::parse_script(text.str(), script, err, slash == std::string::npos ? std::string() : path.substr(0, slash))) {
     std::fprintf(stderr, "ps3-run: %s: %s\n", path.c_str(), err.c_str());
     return false;
   }
@@ -283,6 +285,7 @@ int ps3rt_run_main(int argc, char** argv) {
     else if (a == "--trace-syscalls") cfg.trace_syscalls = true;
     else if (a == "--nids") cfg.nids_file = need("--nids");
     else if (a == "--lang") cfg.language = std::atoi(need("--lang"));
+    else if (a == "--enter-button") cfg.enter_button = std::atoi(need("--enter-button"));
     else if (a == "--audio-wav") { audio_wav = need("--audio-wav"); audio_stats = true; }
     else if (a == "--audio-stats") audio_stats = true;
     else if (a == "--stats") stats = cfg.crash_report = true;
@@ -530,9 +533,33 @@ int ps3rt_run_main(int argc, char** argv) {
         std::fflush(stderr);
         std::_Exit(3);
       };
-      for (const route::Step& st : route_script.steps) {
+      std::vector<int> passes(route_script.steps.size(), 0);
+      for (size_t si = 0; si < route_script.steps.size(); ++si) {
+        const route::Step& st = route_script.steps[si];
         if (done) return;
         switch (st.kind) {
+          case route::Step::Retry: passes[si] = 0; break;
+          case route::Step::EndRetry: {
+            // the block ran: the screen must show (two polls in a row, as for waitfor) within `timeout`, else the block runs again
+            const double deadline = now() + st.timeout;
+            int streak = 0;
+            while (!done && streak < 2 && now() < deadline) {
+              route::Signature sig;
+              streak = frame_sig(sig) && st.cond.holds(route_script.sigs, sig) ? streak + 1 : 0;
+              if (streak < 2) until(now() + 0.1);
+            }
+            if (streak >= 2 || done) break;
+            if (++passes[st.match] >= st.attempts) {
+              std::fprintf(stderr, "[route] TIMEOUT line %d: the screen was not reached after %d passes of the block (now %.1f s)\n", route_script.steps[st.match].line, st.attempts,
+                           now());
+              std::fflush(stderr);
+              std::_Exit(3);
+            }
+            std::fprintf(stderr, "[route] %.1f s retry: pass %d of %d did not reach the screen (line %d)\n", now(), passes[st.match], st.attempts,
+                         route_script.steps[st.match].line);
+            si = st.match;  // the loop increment moves on to the first step of the block
+            break;
+          }
           case route::Step::At: until(st.seconds); break;
           case route::Step::Wait: until(now() + st.seconds); break;
           case route::Step::Press: hold(st.digital1, st.digital2, st.seconds); break;

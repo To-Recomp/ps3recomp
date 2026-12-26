@@ -1,0 +1,12 @@
+# Tales of Symphonia (PS3, Japan, BLJS10231), fresh user data: opening movie -> title -> START -> controller question -> New Game -> opening -> classroom
+# with Lloyd free to move. Follows the screen; stops at the classroom (quit). The first run installs the game data (a few seconds, 1 GB written to the user folder).
+# Run: ps3-run <PS3_GAME> --headless --pad-clock flips --time-scale 4 --script this-file --exit-after 3000   (the title id selects Japanese and circle)
+include symphonia-unisonant-jpn-screens.txt
+autoshot shots/auto 10
+wait 30
+tap START 0.3 2 until dlg timeout 300
+mark dlg
+tap CIRCLE 0.3 3 until school timeout 1500
+mark school
+shot shots/01-classroom.png
+quit

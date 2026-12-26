@@ -150,7 +150,7 @@ u64 cellGamePatchCheck(Args& a) {
 }
 
 std::string title_key(u32 id) {
-  if (id == 0) return "TITLE_" + std::string(RT().cfg.language < 10 ? "0" : "") + std::to_string(RT().cfg.language);
+  if (id == 0) return "TITLE_" + std::string(RT().system_language() < 10 ? "0" : "") + std::to_string(RT().system_language());
   if (id == 1) return "TITLE";
   char b[32];
   std::snprintf(b, sizeof b, "TITLE_%02u", id - 2);

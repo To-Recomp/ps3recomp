@@ -109,10 +109,25 @@ the mixed audio output (`cellAudio` ring) is real signal, RMS 0.05..0.08, peak 0
 Tasks: `_cellSpursTaskAttributeInitialize(attr, rev, sdk, elf, ctx*, argument*, ...)` takes a pointer to `{eaContext, sizeContext, lsPattern*, ...}` (read off the MOVIESOUND call site); the task library of the game refuses to block (`cellSpursEventFlagWait` with block) unless `TaskInfo.context_save_storage` (LS 0x2798) is set, which made its decoder tasks exit at once and stalled the movie start.
 Debugging: `PS3RT_SPU_TASKWATCH=taskset-hex:lo-hex-hi-hex` (same as LSWATCH for the tasks of one taskset, plus a pc ring and LS dump at task exit), `PS3RT_SPU_LSWATCH=lo-hex-hi-hex` (LS access trace and the last 48 pcs of a failing job), `PS3RT_SPU_STATS=1` (job throughput), `PS3RT_SPU_TRACE=1`.
 
+### Translated blocks
+`ps3-gen` finds the SPU ELF images inside the game's modules and writes `SPU_<n>.cpp`: one function per basic block (at most 64
+instructions), each instruction being `Spu::exec<OP>` with constant operands (`spu_exec.hpp`, the single definition of the semantics
+the interpreter also runs). Blocks end at branches, `stop`, channel accesses and `sync`, and before branch targets (also the ones found
+in data words and `ila`). `Spu::run()` enters a block only while the local store holds exactly the words it was translated from
+(`spu_recomp.cpp`), so overlays, the game's loaders and unknown code run on the interpreter. LS watches and instruction budgets use the
+interpreter; `PS3RT_SPU_INTERP=1` turns the translation off.
+
+Blocks with single precision arithmetic run with MXCSR rounding toward zero (denormals zero) and compute on the host unit: the product
+of two floats is exact in double and truncating twice equals truncating once. A lane at or above the host's overflow range falls back to
+the scalar SPU arithmetic (`spu_test_float_host` compares the two).
+
+Why: the Sofdec movies are decoded by these images. Interpreted, the opening narration ran at about a third of real time (13 minutes
+of game time on Linux, chopped sound); translated it plays at full speed (classroom reached 182 s after start instead of 790 s).
+
 ## 6. Open issues, in order of importance
 
 1. **cellSpursJq beyond the CRI jobs**: only jobs with a plain descriptor were seen; job lists, sync/flush pushes, job semaphores and `eaHigherPriorityJob` style dependencies are not implemented (those functions are not imported by the game).
 2. **`CellSpursQueue`** (SubTaskSkin / SubTaskAnimation work queues): the PPU push is implemented against the layout the SPU pop code reads (found by running the game's pop functions on hand built queues; field list in `libs_spurs.cpp`, `+0` pop counter, `+4` push counter, `+8` size, `+0xC` depth, `+0x10` buffer, `+0x18` event port, `+0x1C` direction, `+0x20` waiting popper list, `+0x60` taskset). Not done: PPU pop, TryPush as separate entry, waking SPU tasks waiting for space (only the PPU-side blocking push polls), and the SPU side push (the images contain none). A blocked SPU popper is woken from the first id of its list; the lists are verified only by the SPU code that registers there.
-3. **Performance**: about 310 MIPS per SPU thread; the Sofdec decoder is untested. A block translator or SIMD paths are the next step if movies stutter.
+3. **Performance**: see "Translated blocks". Looking up a block (word comparison) is about 10 % of the SPU threads' time; chaining blocks is the next step if a scene needs it.
 4. The font-loading abort of the previous run no longer occurs (fixed in the front end); the run now stays up for 150 s with about 60 frames per second of flips.
 5. `sys_spu_initialize` is PsRuntime's. SPURS kernel threads poll with a 1 ms wait besides `wake()`.

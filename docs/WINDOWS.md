@@ -31,3 +31,11 @@ Speed (frames presented per wall-clock second between two `mark` lines of the ro
 Machine: Windows 11 Pro build 26300, i7-6700K (8 threads), GTX 980 (driver 32.0.15.8278), 32 GB. Linux comparison: Ryzen 7 9800X3D, RX 7800 XT (Mesa).
 
 Not checked on Windows: Memory Circle save (the route saves from the field menu, which writes the same files), a long play session, the audio device (only `--audio-wav` captures were taken), the SDL window path on a logged-in desktop.
+
+## Regions (route checks)
+
+Run with `scripts/run-routes.sh` (Linux) and `scripts/deploy-windows.sh --dest ps3win-<region>` (Windows, one folder per region: the exe holds the translated game of that disc).
+
+- Europe (BLES01864): the Windows route check above was repeated on the Europe build, starting from a Memory Circle save made on the USA build (`NPEB01389_000` is the save folder of both regions): battle won, System > Save, a new process loaded the save again with the same party HP and gald (563). The Europe/bundle (`PS3_GM01`) executables are byte-identical to the plain Europe disc, so one build serves both.
+- Japan (BLJS10231): not run on Windows (the Linux route reaches the classroom and the school corridor only).
+- Not run on Windows: USA with the region-default runtime.

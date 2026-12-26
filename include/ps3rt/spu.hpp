@@ -128,6 +128,8 @@ enum class StopReason : u32 {
 };
 
 class Spu;
+struct DecodedInsn;                // spu_decode.hpp
+enum class Op : std::uint8_t;      // spu_isa.hpp
 struct DecodeCache;  // spu_decode.hpp
 
 // What the surrounding system provides to one SPU.
@@ -183,6 +185,10 @@ class Spu {
 
   // Executes until a stop condition or `max_insns` instructions (0 = unlimited).
   StopReason run(u64 max_insns = 0);
+  // One instruction (spu_exec.hpp): used by run() and by translated blocks (spu_recomp.hpp).
+  // RZ: host float arithmetic, the caller holds a fp::RoundZero (translated blocks only).
+  template <Op SOP, bool RZ = false>
+  StopReason exec(const DecodedInsn& d, u32 PC, u32& next, u8* __restrict LS, bool watch);
   // Asks a running/blocked SPU to return from run() with StopReason::Terminated (thread safe, sticky until clear_stop_request).
   void request_stop();
   void set_ls_watch(u32 lo, u32 hi) { lsw_lo_ = lo; lsw_hi_ = hi; }

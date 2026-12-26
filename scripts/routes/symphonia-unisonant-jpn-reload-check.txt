@@ -1,0 +1,15 @@
+# Tales of Symphonia (PS3, Japan, BLJS10231): a new process on the user data of symphonia-unisonant-jpn-battle-save.txt: title -> the save loads -> Lloyd stands on the
+# Memory Circle in Iselia (the screen `jloaded`); a screenshot; the field menu (TRIANGLE) shows the party as saved: HP below the maximum, 2 encounters, the gald
+# of the two battles. Quit.
+# Run: ps3-run <PS3_GAME> --headless --pad-clock flips --time-scale 4 --user-dir <dir> --script this-file --exit-after 400
+include symphonia-unisonant-jpn-screens.txt
+autoshot shots/auto 10
+wait 30
+tap START 0.3 2 until jloaded timeout 200
+mark loaded
+wait 2
+shot shots/01-reloaded.png
+press TRIANGLE 0.3
+wait 3
+shot shots/02-menu.png
+quit

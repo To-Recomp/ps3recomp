@@ -121,8 +121,8 @@ Blocks with single precision arithmetic run with MXCSR rounding toward zero (den
 of two floats is exact in double and truncating twice equals truncating once. A lane at or above the host's overflow range falls back to
 the scalar SPU arithmetic (`spu_test_float_host` compares the two).
 
-Why: the Sofdec movies are decoded by these images. Interpreted, the opening narration ran at about a third of real time (13 minutes
-of game time on Linux, chopped sound); translated it plays at full speed (classroom reached 182 s after start instead of 790 s).
+Why: the Sofdec movies are decoded by these images. Interpreted, the opening narration ran at about a third of real time: two thirds
+of the audio blocks were silent (chopped sound). Translated, on the same Linux run at real speed, 1 to 7 % are: it plays at full speed.
 
 ## 6. Open issues, in order of importance
 

@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+
+#include "ps3rec/spu_gen.hpp"
 #include <sstream>
 
 #include "emit.hpp"
@@ -472,6 +474,27 @@ bool generate(const GenOptions& opt, GenReport& report, std::string& err)
         desc_names.push_back("&ps3gen_desc_" + mname);
         report.modules.push_back(mr);
     }
+    // SPU images embedded in the modules: translated blocks, registered by a static initialiser of modules.cpp
+    std::vector<SpuBlockSource> spu_blocks;
+    for (auto& lm : mods)
+    {
+        std::vector<SpuBlockSource> found = find_spu_blocks(lm.mod.file.data(), lm.mod.file.size());
+        spu_blocks.insert(spu_blocks.end(), std::make_move_iterator(found.begin()), std::make_move_iterator(found.end()));
+    }
+    const std::vector<std::string> spu_files = write_spu_sources(opt.out_dir, spu_blocks);
+    for (size_t i = 0; i < spu_files.size(); ++i)
+    {
+        cmake += "    " + spu_files[i] + ".cpp\n";
+        desc_decls += "void ps3gen_spu_reg_" + std::to_string(i) + "();\n";
+    }
+    if (!spu_files.empty())
+    {
+        desc_decls += "static const bool ps3gen_spu_registered = (";
+        for (size_t i = 0; i < spu_files.size(); ++i)
+            desc_decls += "ps3gen_spu_reg_" + std::to_string(i) + "(), ";
+        desc_decls += "true);\n";
+    }
+
     modules_cpp += desc_decls + "\nextern \"C\" {\nconst PS3ModuleDesc* const ps3gen_modules[] = { ";
     for (auto& n : desc_names)
         modules_cpp += n + ", ";
@@ -480,6 +503,17 @@ bool generate(const GenOptions& opt, GenReport& report, std::string& err)
     cmake += ")\ntarget_include_directories(ps3game_generated PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})\n";
     cmake += "if(TARGET ps3rt_abi)\n  target_link_libraries(ps3game_generated PUBLIC ps3rt_abi)\nendif()\n";
     cmake += "if(NOT MSVC)\n  target_compile_options(ps3game_generated PRIVATE -O1 -w)\nelse()\n  target_compile_options(ps3game_generated PRIVATE /bigobj /w)\nendif()\n";
+    if (!spu_files.empty())
+    {
+        cmake += "target_link_libraries(ps3game_generated PUBLIC ps3rt_spu)\n";
+        // SPU code is the hot path (video and audio decoding, geometry): -O3 for the lane loops, SSSE3 so that shufb inlines
+        cmake += "if(NOT MSVC)\n  set(PS3RT_SPU_BLOCK_OPTIONS -O3 -frounding-math)\n";
+        cmake += "  if(CMAKE_SYSTEM_PROCESSOR MATCHES \"x86_64|AMD64\")\n    list(APPEND PS3RT_SPU_BLOCK_OPTIONS -mssse3)\n  endif()\n";
+        cmake += "  set_source_files_properties(";
+        for (const std::string& f : spu_files)
+            cmake += f + ".cpp ";
+        cmake += "PROPERTIES COMPILE_OPTIONS \"${PS3RT_SPU_BLOCK_OPTIONS}\")\nendif()\n";
+    }
     write_text(opt.out_dir + "/CMakeLists.txt", cmake);
 
     // layout used, for the record

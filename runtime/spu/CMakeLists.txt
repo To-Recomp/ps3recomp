@@ -1,7 +1,8 @@
 # ps3rt_spu: SPU interpreter, MFC/channels and the lv2 thread group layer. Independent of the rest of the run-time (host services come in
 # through ps3rt::spu::SystemHost), so the tests link only this library.
-add_library(ps3rt_spu STATIC timed_wait.cpp profile.cpp spu_tables.cpp spu_interp.cpp spu_channels.cpp spu_system.cpp spu_elf.cpp spu_disasm.cpp spurs.cpp)
-target_include_directories(ps3rt_spu PUBLIC ${PROJECT_SOURCE_DIR}/include PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+add_library(ps3rt_spu STATIC timed_wait.cpp profile.cpp spu_tables.cpp spu_interp.cpp spu_recomp.cpp spu_channels.cpp spu_system.cpp spu_elf.cpp spu_disasm.cpp spurs.cpp)
+# the run-time directory is public: translated SPU blocks (ps3-gen) include spu_recomp.hpp
+target_include_directories(ps3rt_spu PUBLIC ${PROJECT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR})
 find_package(Threads REQUIRED)
 target_link_libraries(ps3rt_spu PUBLIC Threads::Threads)
 ps3_warnings(ps3rt_spu)
@@ -13,6 +14,12 @@ if(NOT DEFINED BUILD_TESTING OR BUILD_TESTING)
     add_executable(${tname} ${t})
     target_link_libraries(${tname} PRIVATE ps3rt_spu)
     target_include_directories(${tname} PRIVATE ${PROJECT_SOURCE_DIR}/tests ${CMAKE_CURRENT_SOURCE_DIR})
+    if(tname STREQUAL "spu_test_recomp")
+      target_link_libraries(${tname} PRIVATE ps3rec)
+    endif()
+    if(tname STREQUAL "spu_test_float_host" AND NOT MSVC)
+      target_compile_options(${tname} PRIVATE -frounding-math)
+    endif()
     ps3_warnings(${tname})
     add_test(NAME ${tname} COMMAND ${tname})
   endforeach()

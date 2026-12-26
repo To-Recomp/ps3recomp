@@ -1,9 +1,13 @@
 // Estimate tables of frest / frsqest (hardware constants of the Cell SPU: 5/6 bit fraction index, 13 bit base + 10 bit step) and the
 // opcode decode table.
+#include "spu_decode.hpp"
 #include "spu_float.hpp"
 #include "spu_isa.hpp"
 
 namespace ps3rt::spu {
+namespace {
+s32 sext_field(u32 v, int bits) { return static_cast<s32>(v << (32 - bits)) >> (32 - bits); }
+}  // namespace
 namespace fp {
 
 const u32 kFrestFraction[32] = {
@@ -45,6 +49,27 @@ const OpInfo& op_info(Op op) { return kInfos[static_cast<unsigned>(op)]; }
 const Op* decode_table() {
   static const DecodeTable d;
   return d.t;
+}
+
+DecodedInsn decode_insn(u32 w) {
+  DecodedInsn e;
+  const Op op = decode(w);
+  const int magn = op_info(op).magn;
+  e.op = op;
+  e.ra = (w >> 7) & 127;
+  e.rb = (w >> 14) & 127;
+  e.rc = w & 127;
+  e.rt = magn == 7 ? (w >> 21) & 127 : w & 127;
+  switch (magn) {
+    case 1: e.imm = static_cast<s32>((w >> 14) & 0xFF); break;
+    case 2: e.imm = sext_field((w >> 7) & 0xFFFF, 16); break;
+    case 3: e.imm = sext_field((w >> 14) & 0x3FF, 10); break;
+    case 4: e.imm = static_cast<s32>((w >> 7) & 0x3FFFF); break;
+    case 7: e.imm = 0; break;
+    default: e.imm = sext_field((w >> 14) & 0x7F, 7); break;
+  }
+  e.raw = be32(w);  // the word as it sits in memory
+  return e;
 }
 
 }  // namespace ps3rt::spu

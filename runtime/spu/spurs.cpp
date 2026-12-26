@@ -7,6 +7,9 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <map>
+#include <thread>
+#include <vector>
 
 namespace ps3rt::spu {
 
@@ -184,6 +187,32 @@ struct SpursKernel::Env : SpuEnv {
 SpursKernel::SpursKernel(SpursHost host, u32 spurs_ea, u32 n_spus, bool second_version, u32 sdk_version)
     : host_(std::move(host)), ops_(host_), spurs_ea_(spurs_ea), n_spus_(n_spus), second_(second_version), sdk_(sdk_version) {
   for (u32 i = 0; i < n_spus_; i++) threads_.emplace_back([this, i] { spu_main(i); });
+  if (std::getenv("PS3RT_SPU_SAMPLE")) {
+    // PS3RT_SPU_SAMPLE=1: every 10 ms note the program counter of each SPURS SPU that is running something, print the most frequent ones every 2 s
+    // (where do the SPU threads spend their time: a polling loop shows up as a handful of addresses)
+    threads_.emplace_back([this] {
+      set_thread_name("spusample");
+      std::map<u32, unsigned> hist;
+      unsigned rounds = 0;
+      while (!stop_.load()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        {
+          std::lock_guard<std::mutex> lk(m_);
+          for (u32 i = 0; i < kSpursMaxSpu; i++)
+            if (live_[i]) ++hist[live_[i]->pc];
+        }
+        if (++rounds % 200 == 0) {
+          std::vector<std::pair<unsigned, u32>> v;
+          for (auto& [pc, n] : hist) v.push_back({n, pc});
+          std::sort(v.rbegin(), v.rend());
+          std::fprintf(stderr, "[spu sample]");
+          for (size_t i = 0; i < v.size() && i < 8; ++i) std::fprintf(stderr, " 0x%05x:%u", v[i].second, v[i].first);
+          std::fprintf(stderr, "\n");
+          hist.clear();
+        }
+      }
+    });
+  }
 }
 
 void SpursKernel::stop_threads() {

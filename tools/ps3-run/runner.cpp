@@ -323,8 +323,10 @@ int ps3rt_run_main(int argc, char** argv) {
   if (profile) {
 #if defined(_WIN32)
     _putenv("PS3RT_PROFILE=1");
+    _putenv("PS3RT_SPU_SAMPLE=1");
 #else
     setenv("PS3RT_PROFILE", "1", 1);
+    setenv("PS3RT_SPU_SAMPLE", "1", 1);
 #endif
     start_profile_report(1.0);
   }

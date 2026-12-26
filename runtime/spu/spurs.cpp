@@ -428,7 +428,9 @@ SpursWorkload* SpursKernel::pick(u32 spu_num, u32 avoid) {
 }
 
 void SpursKernel::spu_main(u32 spu_num) {
-  set_thread_name("spurs");
+  char tname[16];
+  std::snprintf(tname, sizeof tname, "spurs%u", spu_num);  // the profile report lists every SPURS SPU on its own line
+  set_thread_name(tname);
   Env env;
   env.k = this;
   env.spu_num = spu_num;
@@ -691,9 +693,7 @@ void SpursKernel::Env::dispatch(Spu& s) {
     s.ls_w32(kT_x2FC0 + 4, 0);
     // registers as spursTasksetStartTask: r3 = task argument (16 bytes), r4 = {spurs ea, taskset args}
     for (auto& q : s.r) q = Quad::zero();
-    Quad a3;
-    std::memcpy(a3.b, s.ls() + kT_taskInfo, 16);
-    s.r[3] = a3;
+    s.r[3] = Quad::from_bytes(s.ls() + kT_taskInfo);
     Quad a4 = Quad::zero();
     a4.set_d(0, k->spurs_ea_);
     a4.set_d(1, (static_cast<u64>(k->ops_.rd32(taskset + tsoff::args)) << 32) | k->ops_.rd32(taskset + tsoff::args + 4));

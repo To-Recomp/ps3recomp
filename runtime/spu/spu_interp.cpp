@@ -1,61 +1,105 @@
-// SPU instruction interpreter. Registers are 16 byte arrays in architectural (big-endian) order, see include/ps3rt/spu.hpp.
+// SPU instruction interpreter. Registers are 128-bit little-endian integers holding the architectural big-endian value, see include/ps3rt/spu.hpp:
+// the lane-wise instructions run on the host lanes of the register (w_/h_/b_) and vectorise, the ones that name positions go through the
+// architectural accessors. Instructions are decoded once per local store word (spu_decode.hpp).
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 
 #include "ps3rt/spu.hpp"
 #include "ps3rt/timed_wait.hpp"
+#include "spu_decode.hpp"
 #include "spu_float.hpp"
 #include "spu_isa.hpp"
+
+#if defined(__GNUC__) || defined(__clang__)
+#define LIKELY(x) __builtin_expect(!!(x), 1)
+#define UNLIKELY(x) __builtin_expect(!!(x), 0)
+#else
+#define LIKELY(x) (x)
+#define UNLIKELY(x) (x)
+#endif
 
 namespace ps3rt::spu {
 
 namespace {
 
 inline s32 sext(u32 v, int bits) { return static_cast<s32>(v << (32 - bits)) >> (32 - bits); }
-inline u32 splat16(u32 v) { return (v & 0xFFFFu) | (v << 16); }
-inline u32 splat8(u32 v) { v &= 0xFF; return v | (v << 8) | (v << 16) | (v << 24); }
 
-// 128 bit shifts/rotates by bits (0..7) and bytes
-inline void shl_bits(Quad& q, unsigned n) {
-  if (!n) return;
-  const u64 hi = q.d(0), lo = q.d(1);
-  q.set_d(0, (hi << n) | (lo >> (64 - n)));
-  q.set_d(1, lo << n);
-}
-inline void rot_bits(Quad& q, unsigned n) {
-  if (!n) return;
-  const u64 hi = q.d(0), lo = q.d(1);
-  q.set_d(0, (hi << n) | (lo >> (64 - n)));
-  q.set_d(1, (lo << n) | (hi >> (64 - n)));
-}
-inline void shr_bits(Quad& q, unsigned n) {
-  if (!n) return;
-  const u64 hi = q.d(0), lo = q.d(1);
-  q.set_d(0, hi >> n);
-  q.set_d(1, (lo >> n) | (hi << (64 - n)));
-}
-inline Quad shl_bytes(const Quad& a, unsigned n) {  // n 0..31
-  Quad o = Quad::zero();
-  for (unsigned i = 0; i < 16; i++) o.b[i] = (i + n < 16) ? a.b[i + n] : 0;
-  return o;
-}
-inline Quad rot_bytes(const Quad& a, unsigned n) {
+// 128 bit shifts and rotates of the whole register (bit counts as the ISA gives them: left = towards word 0).
+inline Quad shl128(const Quad& a, unsigned n) {  // n 0..255
   Quad o;
-  for (unsigned i = 0; i < 16; i++) o.b[i] = a.b[(i + n) & 15];
+  const u64 lo = a.d_[0], hi = a.d_[1];
+  if (n >= 128) { o.d_[0] = o.d_[1] = 0; }
+  else if (n >= 64) { o.d_[1] = lo << (n - 64); o.d_[0] = 0; }
+  else if (n) { o.d_[1] = (hi << n) | (lo >> (64 - n)); o.d_[0] = lo << n; }
+  else o = a;
   return o;
 }
-inline Quad shr_bytes(const Quad& a, unsigned n) {  // logical, n 0..31
-  Quad o = Quad::zero();
-  for (unsigned i = 0; i < 16; i++) o.b[i] = (i >= n) ? a.b[i - n] : 0;
+inline Quad shr128(const Quad& a, unsigned n) {  // logical, n 0..255
+  Quad o;
+  const u64 lo = a.d_[0], hi = a.d_[1];
+  if (n >= 128) { o.d_[0] = o.d_[1] = 0; }
+  else if (n >= 64) { o.d_[0] = hi >> (n - 64); o.d_[1] = 0; }
+  else if (n) { o.d_[0] = (lo >> n) | (hi << (64 - n)); o.d_[1] = hi >> n; }
+  else o = a;
+  return o;
+}
+inline Quad rotl128(const Quad& a, unsigned n) {  // n 0..127
+  u64 lo = a.d_[0], hi = a.d_[1];
+  if (n & 64) { const u64 t = lo; lo = hi; hi = t; }
+  n &= 63;
+  Quad o;
+  if (n) { o.d_[1] = (hi << n) | (lo >> (64 - n)); o.d_[0] = (lo << n) | (hi >> (64 - n)); }
+  else { o.d_[0] = lo; o.d_[1] = hi; }
+  return o;
+}
+inline void shl_bits(Quad& q, unsigned n) { q = shl128(q, n); }
+inline void rot_bits(Quad& q, unsigned n) { q = rotl128(q, n); }
+inline void shr_bits(Quad& q, unsigned n) { q = shr128(q, n); }
+inline Quad shl_bytes(const Quad& a, unsigned n) { return shl128(a, n * 8); }   // n 0..31
+inline Quad rot_bytes(const Quad& a, unsigned n) { return rotl128(a, n * 8); }  // n 0..15
+inline Quad shr_bytes(const Quad& a, unsigned n) { return shr128(a, n * 8); }   // logical, n 0..31
+
+inline Quad ld_q(const u8* ls, u32 la) {
+  u64 lo, hi;
+  std::memcpy(&lo, ls + la, 8);
+  std::memcpy(&hi, ls + la + 8, 8);
+  Quad q;
+  q.d_[0] = bswap64(hi);
+  q.d_[1] = bswap64(lo);
+  return q;
+}
+inline void st_q(u8* ls, u32 la, const Quad& q) {
+  const u64 lo = bswap64(q.d_[1]), hi = bswap64(q.d_[0]);
+  std::memcpy(ls + la, &lo, 8);
+  std::memcpy(ls + la + 8, &hi, 8);
+}
+
+// shufb: every byte of the control selects a byte of ra:rb (0..31) or a constant. The registers are reversed, so the byte `c & 31` of the
+// concatenation is raw[(c & 31) ^ 15] of the raw bytes of ra followed by those of rb.
+inline Quad shufb(const Quad& A, const Quad& B, const Quad& C) {
+  u8 raw[32];
+  std::memcpy(raw, A.b_, 16);
+  std::memcpy(raw + 16, B.b_, 16);
+  Quad o;
+  for (int j = 0; j < 16; j++) {
+    const u8 c = C.b_[j];
+    u8 v = raw[(c ^ 15) & 31];
+    if (c & 0x80) v = (c & 0x40) ? ((c & 0x20) ? 0x80 : 0xFF) : 0x00;  // 10x: 00, 110: FF, 111: 80
+    o.b_[j] = v;
+  }
   return o;
 }
 
 inline u32 clz32(u32 v) {
+#if defined(__GNUC__) || defined(__clang__)
+  return v ? static_cast<u32>(__builtin_clz(v)) : 32u;
+#else
   if (!v) return 32;
   u32 n = 0;
   while (!(v & 0x80000000u)) { v <<= 1; n++; }
   return n;
+#endif
 }
 inline u32 popcnt8(u32 v) {
   v = v - ((v >> 1) & 0x55);
@@ -76,54 +120,85 @@ inline u64 dp_out(double d) {
 
 }  // namespace
 
+DecodedInsn decode_insn(u32 w) {
+  DecodedInsn e;
+  const Op op = decode(w);
+  const int magn = op_info(op).magn;
+  e.op = op;
+  e.ra = (w >> 7) & 127;
+  e.rb = (w >> 14) & 127;
+  e.rc = w & 127;
+  e.rt = magn == 7 ? (w >> 21) & 127 : w & 127;
+  switch (magn) {
+    case 1: e.imm = static_cast<s32>((w >> 14) & 0xFF); break;
+    case 2: e.imm = sext((w >> 7) & 0xFFFF, 16); break;
+    case 3: e.imm = sext((w >> 14) & 0x3FF, 10); break;
+    case 4: e.imm = static_cast<s32>((w >> 7) & 0x3FFFF); break;
+    case 7: e.imm = 0; break;
+    default: e.imm = sext((w >> 14) & 0x7F, 7); break;
+  }
+  e.raw = be32(w);  // the word as it sits in memory
+  return e;
+}
+
+DecodeCache::DecodeCache() : e(kLsSize / 4, decode_insn(0)) {}
+
 StopReason Spu::run(u64 max_insns) {
-  const Op* const tab = decode_table();
+  if (!dc_) dc_ = std::make_unique<DecodeCache>();
+  DecodedInsn* const dc = dc_->e.data();
   u8* const LS = ls_.data();
+  Quad* const r = this->r;
+  const bool watch = lsw_hi_ != 0;
   u32 PC = pc & 0x3FFFC;
   u64 n = 0;
+  const u64 limit = max_insns ? max_insns : ~0ull;
+  u64 check_at = 0;  // instruction count of the next look at the stop/pause requests and the instruction budget
   StopReason result = StopReason::None;
 
-#define RT r[rt]
-#define RA r[ra]
-#define RB r[rb]
-// lane loops: a, b = lanes of ra/rb, t = lane of rt (before the write)
-#define W4(expr) { Quad o_; for (int i = 0; i < 4; i++) { const u32 a = RA.w(i); const u32 b = RB.w(i); const u32 t = RT.w(i); (void)a; (void)b; (void)t; o_.set_w(i, static_cast<u32>(expr)); } RT = o_; }
-#define H8(expr) { Quad o_; for (int i = 0; i < 8; i++) { const u32 a = RA.h(i); const u32 b = RB.h(i); const u32 t = RT.h(i); (void)a; (void)b; (void)t; o_.set_h(i, static_cast<u16>(expr)); } RT = o_; }
-#define B16(expr) { Quad o_; for (int i = 0; i < 16; i++) { const u32 a = RA.b[i]; const u32 b = RB.b[i]; (void)a; (void)b; o_.b[i] = static_cast<u8>(expr); } RT = o_; }
-#define WI(expr) { Quad o_; for (int i = 0; i < 4; i++) { const u32 a = RA.w(i); (void)a; o_.set_w(i, static_cast<u32>(expr)); } RT = o_; }
-#define HI(expr) { Quad o_; for (int i = 0; i < 8; i++) { const u32 a = RA.h(i); (void)a; o_.set_h(i, static_cast<u16>(expr)); } RT = o_; }
-#define BI(expr) { Quad o_; for (int i = 0; i < 16; i++) { const u32 a = RA.b[i]; (void)a; o_.b[i] = static_cast<u8>(expr); } RT = o_; }
+#define RT r[d.rt]
+#define RA r[d.ra]
+#define RB r[d.rb]
+#define RC r[d.rc]
+#define IMM d.imm
+#define UI16 (static_cast<u32>(d.imm) & 0xFFFFu)
+#define UI7 (static_cast<u32>(d.imm) & 0x7Fu)
+#define UI8 (static_cast<u32>(d.imm) & 0xFFu)
+// lane loops over the host lanes: a, b = lanes of ra/rb, t = lane of rt (before the write)
+#define W4(expr) { Quad o_; for (int i = 0; i < 4; i++) { const u32 a = RA.w_[i]; const u32 b = RB.w_[i]; const u32 t = RT.w_[i]; (void)a; (void)b; (void)t; o_.w_[i] = static_cast<u32>(expr); } RT = o_; }
+#define H8(expr) { Quad o_; for (int i = 0; i < 8; i++) { const u32 a = RA.h_[i]; const u32 b = RB.h_[i]; const u32 t = RT.h_[i]; (void)a; (void)b; (void)t; o_.h_[i] = static_cast<u16>(expr); } RT = o_; }
+#define B16(expr) { Quad o_; for (int i = 0; i < 16; i++) { const u32 a = RA.b_[i]; const u32 b = RB.b_[i]; (void)a; (void)b; o_.b_[i] = static_cast<u8>(expr); } RT = o_; }
+#define WI(expr) { Quad o_; for (int i = 0; i < 4; i++) { const u32 a = RA.w_[i]; (void)a; o_.w_[i] = static_cast<u32>(expr); } RT = o_; }
+#define HI(expr) { Quad o_; for (int i = 0; i < 8; i++) { const u32 a = RA.h_[i]; (void)a; o_.h_[i] = static_cast<u16>(expr); } RT = o_; }
+#define BI(expr) { Quad o_; for (int i = 0; i < 16; i++) { const u32 a = RA.b_[i]; (void)a; o_.b_[i] = static_cast<u8>(expr); } RT = o_; }
 #define MASKW(c) ((c) ? 0xFFFFFFFFu : 0u)
 #define MASKH(c) ((c) ? 0xFFFFu : 0u)
 #define MASKB(c) ((c) ? 0xFFu : 0u)
 
   for (;;) {
-    if (max_insns && n >= max_insns) break;
-    if ((n & 0xFF) == 0) {
+    if (UNLIKELY(n >= check_at)) {
+      if (n >= limit) break;
       if (stop_req_.load(std::memory_order_relaxed)) { result = StopReason::Terminated; break; }
       if (pause_req_.load(std::memory_order_relaxed)) {
         std::unique_lock<std::mutex> lk(m_);
         while (pause_req_.load() && !stop_req_.load()) timed_wait(cv_, lk, std::chrono::milliseconds(1));
         if (stop_req_.load()) { result = StopReason::Terminated; break; }
       }
+      check_at = n + 256 < limit ? n + 256 : limit;
     }
-    if (lsw_hi_) ring_[ring_i_++ & 255] = PC;
-    const u32 w = [&] { u32 v; std::memcpy(&v, LS + PC, 4); return be32(v); }();
-    const Op op = tab[w >> 21];
-    const unsigned rt = w & 127, ra = (w >> 7) & 127, rb = (w >> 14) & 127, rc = w & 127, rt4 = (w >> 21) & 127;
+    if (UNLIKELY(watch)) ring_[ring_i_++ & 255] = PC;
+    DecodedInsn& d = dc[PC >> 2];
+    {
+      u32 word;
+      std::memcpy(&word, LS + PC, 4);
+      if (UNLIKELY(d.raw != word)) d = decode_insn(be32(word));
+    }
     const u32 npc = (PC + 4) & 0x3FFFC;
     u32 next = npc;
     n++;
-    const s32 si10 = sext((w >> 14) & 0x3FF, 10);
-    const s32 si16 = sext((w >> 7) & 0xFFFF, 16);
-    const u32 i16 = (w >> 7) & 0xFFFF;
-    const u32 i7 = (w >> 14) & 0x7F;
-    const s32 si7 = sext(i7, 7);
-    const u32 i8 = (w >> 14) & 0xFF;
-    switch (op) {
+    switch (d.op) {
       case Op::invalid: {
         char buf[96];
-        std::snprintf(buf, sizeof buf, "illegal SPU instruction 0x%08x at 0x%05x", w, PC);
+        std::snprintf(buf, sizeof buf, "illegal SPU instruction 0x%08x at 0x%05x", be32(d.raw), PC);
         pc = PC;
         fault(buf);
         return StopReason::Fault;
@@ -132,16 +207,16 @@ StopReason Spu::run(u64 max_insns) {
       case Op::stop: case Op::stopd: {
         pc = npc;
         icount_ += n;
-        if (op == Op::stopd) { stop_code_ = w & 0x3FFF; return StopReason::Stop; }
-        stop_code_ = w & 0x3FFF;
-        if (env_ && env_->on_stop(*this, stop_code_)) { PC = pc & 0x3FFFC; n = 0; continue; }
+        stop_code_ = be32(d.raw) & 0x3FFF;
+        if (d.op == Op::stopd) return StopReason::Stop;
+        if (env_ && env_->on_stop(*this, stop_code_)) { PC = pc & 0x3FFFC; n = 0; check_at = 0; continue; }
         return StopReason::Stop;
       }
       case Op::lnop: case Op::nop: case Op::hbr: case Op::hbra: case Op::hbrr: case Op::dsync: break;
       case Op::sync: std::atomic_thread_fence(std::memory_order_seq_cst); break;
       case Op::mfspr: case Op::mtspr: {
         char buf[96];
-        std::snprintf(buf, sizeof buf, "%s of SPR %u at 0x%05x is not supported", op == Op::mfspr ? "mfspr" : "mtspr", ra, PC);
+        std::snprintf(buf, sizeof buf, "%s of SPR %u at 0x%05x is not supported", d.op == Op::mfspr ? "mfspr" : "mtspr", d.ra, PC);
         pc = PC;
         fault(buf);
         return StopReason::Fault;
@@ -149,41 +224,41 @@ StopReason Spu::run(u64 max_insns) {
       case Op::rdch: {
         pc = PC;
         u32 v;
-        if (!rdch(ra, v)) { icount_ += n; return stop_req_.load() ? StopReason::Terminated : StopReason::Fault; }
+        if (!rdch(d.ra, v)) { icount_ += n; return stop_req_.load() ? StopReason::Terminated : StopReason::Fault; }
         RT = Quad::from_words(v, 0, 0, 0);
         break;
       }
-      case Op::rchcnt: RT = Quad::from_words(rchcnt(ra), 0, 0, 0); break;
+      case Op::rchcnt: RT = Quad::from_words(rchcnt(d.ra), 0, 0, 0); break;
       case Op::wrch: {
         pc = PC;
-        if (!wrch(ra, RT.w(0))) { icount_ += n; return stop_req_.load() ? StopReason::Terminated : StopReason::Fault; }
+        if (!wrch(d.ra, RT.w(0))) { icount_ += n; return stop_req_.load() ? StopReason::Terminated : StopReason::Fault; }
         break;
       }
       // ---- loads / stores ----
-      case Op::lqd: { const u32 la = (RA.w(0) + static_cast<u32>(si10 * 16)) & 0x3FFF0; if (lsw_hi_) lswatch(false, la, PC); RT = ls_rq(la); break; }
-      case Op::lqx: { const u32 la = (RA.w(0) + RB.w(0)) & 0x3FFF0; if (lsw_hi_) lswatch(false, la, PC); RT = ls_rq(la); break; }
-      case Op::lqa: { const u32 la = static_cast<u32>(si16 * 4) & 0x3FFF0; if (lsw_hi_) lswatch(false, la, PC); RT = ls_rq(la); break; }
-      case Op::lqr: { const u32 la = (PC + static_cast<u32>(si16 * 4)) & 0x3FFF0; if (lsw_hi_) lswatch(false, la, PC); RT = ls_rq(la); break; }
-      case Op::stqd: { const u32 la = (RA.w(0) + static_cast<u32>(si10 * 16)) & 0x3FFF0; if (lsw_hi_) lswatch(true, la, PC); ls_wq(la, RT); break; }
-      case Op::stqx: { const u32 la = (RA.w(0) + RB.w(0)) & 0x3FFF0; if (lsw_hi_) lswatch(true, la, PC); ls_wq(la, RT); break; }
-      case Op::stqa: { const u32 la = static_cast<u32>(si16 * 4) & 0x3FFF0; if (lsw_hi_) lswatch(true, la, PC); ls_wq(la, RT); break; }
-      case Op::stqr: { const u32 la = (PC + static_cast<u32>(si16 * 4)) & 0x3FFF0; if (lsw_hi_) lswatch(true, la, PC); ls_wq(la, RT); break; }
+      case Op::lqd: { const u32 la = (RA.w(0) + static_cast<u32>(IMM * 16)) & 0x3FFF0; if (UNLIKELY(watch)) lswatch(false, la, PC); RT = ld_q(LS, la); break; }
+      case Op::lqx: { const u32 la = (RA.w(0) + RB.w(0)) & 0x3FFF0; if (UNLIKELY(watch)) lswatch(false, la, PC); RT = ld_q(LS, la); break; }
+      case Op::lqa: { const u32 la = static_cast<u32>(IMM * 4) & 0x3FFF0; if (UNLIKELY(watch)) lswatch(false, la, PC); RT = ld_q(LS, la); break; }
+      case Op::lqr: { const u32 la = (PC + static_cast<u32>(IMM * 4)) & 0x3FFF0; if (UNLIKELY(watch)) lswatch(false, la, PC); RT = ld_q(LS, la); break; }
+      case Op::stqd: { const u32 la = (RA.w(0) + static_cast<u32>(IMM * 16)) & 0x3FFF0; if (UNLIKELY(watch)) lswatch(true, la, PC); st_q(LS, la, RT); break; }
+      case Op::stqx: { const u32 la = (RA.w(0) + RB.w(0)) & 0x3FFF0; if (UNLIKELY(watch)) lswatch(true, la, PC); st_q(LS, la, RT); break; }
+      case Op::stqa: { const u32 la = static_cast<u32>(IMM * 4) & 0x3FFF0; if (UNLIKELY(watch)) lswatch(true, la, PC); st_q(LS, la, RT); break; }
+      case Op::stqr: { const u32 la = (PC + static_cast<u32>(IMM * 4)) & 0x3FFF0; if (UNLIKELY(watch)) lswatch(true, la, PC); st_q(LS, la, RT); break; }
       // ---- constants ----
-      case Op::il: RT = Quad::splat_w(static_cast<u32>(si16)); break;
-      case Op::ilh: { Quad o; for (int i = 0; i < 8; i++) o.set_h(i, static_cast<u16>(i16)); RT = o; break; }
-      case Op::ilhu: RT = Quad::splat_w(i16 << 16); break;
-      case Op::ila: RT = Quad::splat_w((w >> 7) & 0x3FFFF); break;
-      case Op::iohl: WI(RT.w(i) | i16) break;
-      case Op::fsmbi: { Quad o; for (int i = 0; i < 16; i++) o.b[i] = ((i16 >> (15 - i)) & 1) ? 0xFF : 0; RT = o; break; }
+      case Op::il: RT = Quad::splat_w(static_cast<u32>(IMM)); break;
+      case Op::ilh: { Quad o; for (int i = 0; i < 8; i++) o.h_[i] = static_cast<u16>(UI16); RT = o; break; }
+      case Op::ilhu: RT = Quad::splat_w(UI16 << 16); break;
+      case Op::ila: RT = Quad::splat_w(static_cast<u32>(IMM)); break;
+      case Op::iohl: WI(RT.w_[i] | UI16) break;
+      case Op::fsmbi: { Quad o; for (int i = 0; i < 16; i++) o.set_byte(i, ((UI16 >> (15 - i)) & 1) ? 0xFF : 0); RT = o; break; }
       // ---- word add/sub ----
       case Op::a: W4(a + b) break;
       case Op::ah: H8(a + b) break;
-      case Op::ai: WI(a + static_cast<u32>(si10)) break;
-      case Op::ahi: HI(a + static_cast<u32>(si10)) break;
+      case Op::ai: WI(a + static_cast<u32>(IMM)) break;
+      case Op::ahi: HI(a + static_cast<u32>(IMM)) break;
       case Op::sf: W4(b - a) break;
       case Op::sfh: H8(b - a) break;
-      case Op::sfi: WI(static_cast<u32>(si10) - a) break;
-      case Op::sfhi: HI(static_cast<u32>(si10) - a) break;
+      case Op::sfi: WI(static_cast<u32>(IMM) - a) break;
+      case Op::sfhi: HI(static_cast<u32>(IMM) - a) break;
       case Op::addx: W4(a + b + (t & 1)) break;
       case Op::sfx: W4(b + ~a + (t & 1)) break;
       case Op::cg: W4((static_cast<u64>(a) + b) >> 32) break;
@@ -199,13 +274,12 @@ StopReason Spu::run(u64 max_insns) {
       case Op::mpyhhu: W4((a >> 16) * (b >> 16)) break;
       case Op::mpyhha: W4(t + static_cast<u32>(static_cast<s32>(static_cast<s16>(a >> 16)) * static_cast<s32>(static_cast<s16>(b >> 16)))) break;
       case Op::mpyhhau: W4(t + (a >> 16) * (b >> 16)) break;
-      case Op::mpyi: WI(static_cast<u32>(static_cast<s32>(static_cast<s16>(a)) * si10)) break;
-      case Op::mpyui: WI((a & 0xFFFF) * (static_cast<u32>(si10) & 0xFFFF)) break;
+      case Op::mpyi: WI(static_cast<u32>(static_cast<s32>(static_cast<s16>(a)) * IMM)) break;
+      case Op::mpyui: WI((a & 0xFFFF) * (static_cast<u32>(IMM) & 0xFFFF)) break;
       case Op::mpya: {
         Quad o;
-        for (int i = 0; i < 4; i++)
-          o.set_w(i, static_cast<u32>(static_cast<s32>(static_cast<s16>(RA.w(i))) * static_cast<s32>(static_cast<s16>(RB.w(i)))) + r[rc].w(i));
-        r[rt4] = o;
+        for (int i = 0; i < 4; i++) o.w_[i] = static_cast<u32>(static_cast<s32>(static_cast<s16>(RA.w_[i])) * static_cast<s32>(static_cast<s16>(RB.w_[i]))) + RC.w_[i];
+        RT = o;
         break;
       }
       // ---- logical ----
@@ -217,34 +291,24 @@ StopReason Spu::run(u64 max_insns) {
       case Op::eqv: W4(~(a ^ b)) break;
       case Op::andc: W4(a & ~b) break;
       case Op::orc: W4(a | ~b) break;
-      case Op::andi: WI(a & static_cast<u32>(si10)) break;
-      case Op::ori: WI(a | static_cast<u32>(si10)) break;
-      case Op::xori: WI(a ^ static_cast<u32>(si10)) break;
-      case Op::andhi: HI(a & static_cast<u32>(si10)) break;
-      case Op::orhi: HI(a | static_cast<u32>(si10)) break;
-      case Op::xorhi: HI(a ^ static_cast<u32>(si10)) break;
-      case Op::andbi: BI(a & i8) break;
-      case Op::orbi: BI(a | i8) break;
-      case Op::xorbi: BI(a ^ i8) break;
+      case Op::andi: WI(a & static_cast<u32>(IMM)) break;
+      case Op::ori: WI(a | static_cast<u32>(IMM)) break;
+      case Op::xori: WI(a ^ static_cast<u32>(IMM)) break;
+      case Op::andhi: HI(a & static_cast<u32>(IMM)) break;
+      case Op::orhi: HI(a | static_cast<u32>(IMM)) break;
+      case Op::xorhi: HI(a ^ static_cast<u32>(IMM)) break;
+      case Op::andbi: BI(a & UI8) break;
+      case Op::orbi: BI(a | UI8) break;
+      case Op::xorbi: BI(a ^ UI8) break;
       case Op::selb: {
+        const Quad &A = RA, &B = RB, &C = RC;
         Quad o;
-        for (int i = 0; i < 16; i++) o.b[i] = static_cast<u8>((r[rb].b[i] & r[rc].b[i]) | (r[ra].b[i] & ~r[rc].b[i]));
-        r[rt4] = o;
+        o.d_[0] = (B.d_[0] & C.d_[0]) | (A.d_[0] & ~C.d_[0]);
+        o.d_[1] = (B.d_[1] & C.d_[1]) | (A.d_[1] & ~C.d_[1]);
+        RT = o;
         break;
       }
-      case Op::shufb: {
-        Quad o;
-        const Quad A = r[ra], B = r[rb], C = r[rc];
-        for (int i = 0; i < 16; i++) {
-          const u8 c = C.b[i];
-          if ((c & 0xC0) == 0x80) o.b[i] = 0x00;
-          else if ((c & 0xE0) == 0xC0) o.b[i] = 0xFF;
-          else if ((c & 0xE0) == 0xE0) o.b[i] = 0x80;
-          else { const unsigned k = c & 0x1F; o.b[i] = k < 16 ? A.b[k] : B.b[k - 16]; }
-        }
-        r[rt4] = o;
-        break;
-      }
+      case Op::shufb: RT = shufb(RA, RB, RC); break;
       // ---- byte ops ----
       case Op::avgb: B16((a + b + 1) >> 1) break;
       case Op::absdb: B16(a > b ? a - b : b - a) break;
@@ -252,8 +316,8 @@ StopReason Spu::run(u64 max_insns) {
         Quad o;
         for (int i = 0; i < 4; i++) {
           u32 sa = 0, sb = 0;
-          for (int k = 0; k < 4; k++) { sa += RA.b[4 * i + k]; sb += RB.b[4 * i + k]; }
-          o.set_w(i, (sb << 16) | sa);
+          for (int k = 0; k < 4; k++) { sa += RA.b_[4 * i + k]; sb += RB.b_[4 * i + k]; }
+          o.w_[i] = (sb << 16) | sa;
         }
         RT = o;
         break;
@@ -266,92 +330,92 @@ StopReason Spu::run(u64 max_insns) {
       case Op::orx: RT = Quad::from_words(RA.w(0) | RA.w(1) | RA.w(2) | RA.w(3), 0, 0, 0); break;
       case Op::gb: RT = Quad::from_words(((RA.w(0) & 1) << 3) | ((RA.w(1) & 1) << 2) | ((RA.w(2) & 1) << 1) | (RA.w(3) & 1), 0, 0, 0); break;
       case Op::gbh: { u32 v = 0; for (int i = 0; i < 8; i++) v |= (RA.h(i) & 1u) << (7 - i); RT = Quad::from_words(v, 0, 0, 0); break; }
-      case Op::gbb: { u32 v = 0; for (int i = 0; i < 16; i++) v |= (RA.b[i] & 1u) << (15 - i); RT = Quad::from_words(v, 0, 0, 0); break; }
+      case Op::gbb: { u32 v = 0; for (int i = 0; i < 16; i++) v |= (RA.byte(i) & 1u) << (15 - i); RT = Quad::from_words(v, 0, 0, 0); break; }
       case Op::fsm: { const u32 m = RA.w(0); Quad o; for (int i = 0; i < 4; i++) o.set_w(i, MASKW((m >> (3 - i)) & 1)); RT = o; break; }
       case Op::fsmh: { const u32 m = RA.w(0); Quad o; for (int i = 0; i < 8; i++) o.set_h(i, static_cast<u16>(MASKH((m >> (7 - i)) & 1))); RT = o; break; }
-      case Op::fsmb: { const u32 m = RA.w(0); Quad o; for (int i = 0; i < 16; i++) o.b[i] = static_cast<u8>(MASKB((m >> (15 - i)) & 1)); RT = o; break; }
+      case Op::fsmb: { const u32 m = RA.w(0); Quad o; for (int i = 0; i < 16; i++) o.set_byte(i, static_cast<u8>(MASKB((m >> (15 - i)) & 1))); RT = o; break; }
       // ---- compare ----
       case Op::ceq: W4(MASKW(a == b)) break;
       case Op::ceqh: H8(MASKH(a == b)) break;
       case Op::ceqb: B16(MASKB(a == b)) break;
-      case Op::ceqi: WI(MASKW(a == static_cast<u32>(si10))) break;
-      case Op::ceqhi: HI(MASKH(a == (static_cast<u32>(si10) & 0xFFFF))) break;
-      case Op::ceqbi: BI(MASKB(a == (i8))) break;
+      case Op::ceqi: WI(MASKW(a == static_cast<u32>(IMM))) break;
+      case Op::ceqhi: HI(MASKH(a == (static_cast<u32>(IMM) & 0xFFFF))) break;
+      case Op::ceqbi: BI(MASKB(a == (UI8))) break;
       case Op::cgt: W4(MASKW(static_cast<s32>(a) > static_cast<s32>(b))) break;
       case Op::cgth: H8(MASKH(static_cast<s16>(a) > static_cast<s16>(b))) break;
       case Op::cgtb: B16(MASKB(static_cast<s8>(a) > static_cast<s8>(b))) break;
-      case Op::cgti: WI(MASKW(static_cast<s32>(a) > si10)) break;
-      case Op::cgthi: HI(MASKH(static_cast<s16>(a) > static_cast<s16>(si10))) break;
-      case Op::cgtbi: BI(MASKB(static_cast<s8>(a) > static_cast<s8>(i8))) break;
+      case Op::cgti: WI(MASKW(static_cast<s32>(a) > IMM)) break;
+      case Op::cgthi: HI(MASKH(static_cast<s16>(a) > static_cast<s16>(IMM))) break;
+      case Op::cgtbi: BI(MASKB(static_cast<s8>(a) > static_cast<s8>(UI8))) break;
       case Op::clgt: W4(MASKW(a > b)) break;
       case Op::clgth: H8(MASKH(a > b)) break;
       case Op::clgtb: B16(MASKB(a > b)) break;
-      case Op::clgti: WI(MASKW(a > static_cast<u32>(si10))) break;
-      case Op::clgthi: HI(MASKH(a > (static_cast<u32>(si10) & 0xFFFF))) break;
-      case Op::clgtbi: BI(MASKB(a > i8)) break;
+      case Op::clgti: WI(MASKW(a > static_cast<u32>(IMM))) break;
+      case Op::clgthi: HI(MASKH(a > (static_cast<u32>(IMM) & 0xFFFF))) break;
+      case Op::clgtbi: BI(MASKB(a > UI8)) break;
       case Op::heq: if (RA.w(0) == RB.w(0)) { pc = npc; result = StopReason::Halt; stop_code_ = 0; goto done; } break;
-      case Op::heqi: if (static_cast<s32>(RA.w(0)) == si10) { pc = npc; result = StopReason::Halt; stop_code_ = 0; goto done; } break;
+      case Op::heqi: if (static_cast<s32>(RA.w(0)) == IMM) { pc = npc; result = StopReason::Halt; stop_code_ = 0; goto done; } break;
       case Op::hgt: if (static_cast<s32>(RA.w(0)) > static_cast<s32>(RB.w(0))) { pc = npc; result = StopReason::Halt; stop_code_ = 0; goto done; } break;
-      case Op::hgti: if (static_cast<s32>(RA.w(0)) > si10) { pc = npc; result = StopReason::Halt; stop_code_ = 0; goto done; } break;
+      case Op::hgti: if (static_cast<s32>(RA.w(0)) > IMM) { pc = npc; result = StopReason::Halt; stop_code_ = 0; goto done; } break;
       case Op::hlgt: if (RA.w(0) > RB.w(0)) { pc = npc; result = StopReason::Halt; stop_code_ = 0; goto done; } break;
-      case Op::hlgti: if (RA.w(0) > static_cast<u32>(si10)) { pc = npc; result = StopReason::Halt; stop_code_ = 0; goto done; } break;
+      case Op::hlgti: if (RA.w(0) > static_cast<u32>(IMM)) { pc = npc; result = StopReason::Halt; stop_code_ = 0; goto done; } break;
       // ---- shifts and rotates (word / halfword) ----
       case Op::shl: W4((b & 0x3F) > 31 ? 0u : a << (b & 0x3F)) break;
       case Op::rot: W4((a << (b & 31)) | (b & 31 ? a >> (32 - (b & 31)) : 0)) break;
       case Op::rotm: W4(((0u - b) & 0x3F) > 31 ? 0u : a >> ((0u - b) & 0x3F)) break;
       case Op::rotma: W4(((0u - b) & 0x3F) > 31 ? static_cast<u32>(static_cast<s32>(a) >> 31) : static_cast<u32>(static_cast<s32>(a) >> ((0u - b) & 0x3F))) break;
-      case Op::shli: WI((i7 & 0x3F) > 31 ? 0u : a << (i7 & 0x3F)) break;
-      case Op::roti: WI((a << (i7 & 31)) | (i7 & 31 ? a >> (32 - (i7 & 31)) : 0)) break;
-      case Op::rotmi: WI(((0u - static_cast<u32>(si7)) & 0x3F) > 31 ? 0u : a >> ((0u - static_cast<u32>(si7)) & 0x3F)) break;
-      case Op::rotmai: WI(((0u - static_cast<u32>(si7)) & 0x3F) > 31 ? static_cast<u32>(static_cast<s32>(a) >> 31) : static_cast<u32>(static_cast<s32>(a) >> ((0u - static_cast<u32>(si7)) & 0x3F))) break;
+      case Op::shli: WI((UI7 & 0x3F) > 31 ? 0u : a << (UI7 & 0x3F)) break;
+      case Op::roti: WI((a << (UI7 & 31)) | (UI7 & 31 ? a >> (32 - (UI7 & 31)) : 0)) break;
+      case Op::rotmi: WI(((0u - static_cast<u32>(IMM)) & 0x3F) > 31 ? 0u : a >> ((0u - static_cast<u32>(IMM)) & 0x3F)) break;
+      case Op::rotmai: WI(((0u - static_cast<u32>(IMM)) & 0x3F) > 31 ? static_cast<u32>(static_cast<s32>(a) >> 31) : static_cast<u32>(static_cast<s32>(a) >> ((0u - static_cast<u32>(IMM)) & 0x3F))) break;
       case Op::shlh: H8((b & 0x1F) > 15 ? 0u : (a << (b & 0x1F)) & 0xFFFF) break;
       case Op::roth: H8((a << (b & 15)) | (a >> ((16 - (b & 15)) & 15))) break;
       case Op::rothm: H8(((0u - b) & 0x1F) > 15 ? 0u : a >> ((0u - b) & 0x1F)) break;
       case Op::rotmah: H8(((0u - b) & 0x1F) > 15 ? static_cast<u32>(static_cast<s16>(a) >> 15) : static_cast<u32>(static_cast<s16>(a) >> ((0u - b) & 0x1F))) break;
-      case Op::shlhi: HI((i7 & 0x1F) > 15 ? 0u : (a << (i7 & 0x1F)) & 0xFFFF) break;
-      case Op::rothi: HI(((a << (i7 & 15)) | (a >> ((16 - (i7 & 15)) & 15))) & 0xFFFF) break;
-      case Op::rothmi: HI(((0u - static_cast<u32>(si7)) & 0x1F) > 15 ? 0u : a >> ((0u - static_cast<u32>(si7)) & 0x1F)) break;
-      case Op::rotmahi: HI(((0u - static_cast<u32>(si7)) & 0x1F) > 15 ? static_cast<u32>(static_cast<s16>(a) >> 15) : static_cast<u32>(static_cast<s16>(a) >> ((0u - static_cast<u32>(si7)) & 0x1F))) break;
+      case Op::shlhi: HI((UI7 & 0x1F) > 15 ? 0u : (a << (UI7 & 0x1F)) & 0xFFFF) break;
+      case Op::rothi: HI(((a << (UI7 & 15)) | (a >> ((16 - (UI7 & 15)) & 15))) & 0xFFFF) break;
+      case Op::rothmi: HI(((0u - static_cast<u32>(IMM)) & 0x1F) > 15 ? 0u : a >> ((0u - static_cast<u32>(IMM)) & 0x1F)) break;
+      case Op::rotmahi: HI(((0u - static_cast<u32>(IMM)) & 0x1F) > 15 ? static_cast<u32>(static_cast<s16>(a) >> 15) : static_cast<u32>(static_cast<s16>(a) >> ((0u - static_cast<u32>(IMM)) & 0x1F))) break;
       // ---- quadword shifts and rotates ----
       case Op::shlqbi: { Quad o = RA; shl_bits(o, RB.w(0) & 7); RT = o; break; }
-      case Op::shlqbii: { Quad o = RA; shl_bits(o, i7 & 7); RT = o; break; }
+      case Op::shlqbii: { Quad o = RA; shl_bits(o, UI7 & 7); RT = o; break; }
       case Op::rotqbi: { Quad o = RA; rot_bits(o, RB.w(0) & 7); RT = o; break; }
-      case Op::rotqbii: { Quad o = RA; rot_bits(o, i7 & 7); RT = o; break; }
+      case Op::rotqbii: { Quad o = RA; rot_bits(o, UI7 & 7); RT = o; break; }
       case Op::rotqmbi: { Quad o = RA; shr_bits(o, (0u - RB.w(0)) & 7); RT = o; break; }
-      case Op::rotqmbii: { Quad o = RA; shr_bits(o, (0u - static_cast<u32>(si7)) & 7); RT = o; break; }
+      case Op::rotqmbii: { Quad o = RA; shr_bits(o, (0u - static_cast<u32>(IMM)) & 7); RT = o; break; }
       case Op::shlqby: { const u32 s = RB.w(0) & 0x1F; RT = shl_bytes(RA, s); break; }
-      case Op::shlqbyi: RT = shl_bytes(RA, i7 & 0x1F); break;
+      case Op::shlqbyi: RT = shl_bytes(RA, UI7 & 0x1F); break;
       case Op::shlqbybi: RT = shl_bytes(RA, (RB.w(0) >> 3) & 0x1F); break;
       case Op::rotqby: RT = rot_bytes(RA, RB.w(0) & 0xF); break;
-      case Op::rotqbyi: RT = rot_bytes(RA, i7 & 0xF); break;
+      case Op::rotqbyi: RT = rot_bytes(RA, UI7 & 0xF); break;
       case Op::rotqbybi: RT = rot_bytes(RA, (RB.w(0) >> 3) & 0xF); break;
       case Op::rotqmby: RT = shr_bytes(RA, (0u - RB.w(0)) & 0x1F); break;
-      case Op::rotqmbyi: RT = shr_bytes(RA, (0u - static_cast<u32>(si7)) & 0x1F); break;
+      case Op::rotqmbyi: RT = shr_bytes(RA, (0u - static_cast<u32>(IMM)) & 0x1F); break;
       case Op::rotqmbybi: RT = shr_bytes(RA, (0u - (RB.w(0) >> 3)) & 0x1F); break;
       // ---- insertion controls ----
       case Op::cbd: case Op::cbx: case Op::chd: case Op::chx: case Op::cwd: case Op::cwx: case Op::cdd: case Op::cdx: {
-        const bool x = op == Op::cbx || op == Op::chx || op == Op::cwx || op == Op::cdx;
-        const u32 addr = RA.w(0) + (x ? RB.w(0) : static_cast<u32>(si7));
+        const bool x = d.op == Op::cbx || d.op == Op::chx || d.op == Op::cwx || d.op == Op::cdx;
+        const u32 addr = RA.w(0) + (x ? RB.w(0) : static_cast<u32>(IMM));
         Quad o;
-        for (int i = 0; i < 16; i++) o.b[i] = static_cast<u8>(0x10 + i);
-        switch (op) {
-          case Op::cbd: case Op::cbx: o.b[addr & 0xF] = 0x03; break;
-          case Op::chd: case Op::chx: { const u32 t = addr & 0xE; o.b[t] = 0x02; o.b[t + 1] = 0x03; break; }
-          case Op::cwd: case Op::cwx: { const u32 t = addr & 0xC; for (int k = 0; k < 4; k++) o.b[t + k] = static_cast<u8>(k); break; }
-          default: { const u32 t = addr & 0x8; for (int k = 0; k < 8; k++) o.b[t + k] = static_cast<u8>(k); break; }
+        for (int i = 0; i < 16; i++) o.set_byte(i, static_cast<u8>(0x10 + i));
+        switch (d.op) {
+          case Op::cbd: case Op::cbx: o.set_byte(addr & 0xF, 0x03); break;
+          case Op::chd: case Op::chx: { const u32 t = addr & 0xE; o.set_byte(t, 0x02); o.set_byte(t + 1, 0x03); break; }
+          case Op::cwd: case Op::cwx: { const u32 t = addr & 0xC; for (int k = 0; k < 4; k++) o.set_byte(t + k, static_cast<u8>(k)); break; }
+          default: { const u32 t = addr & 0x8; for (int k = 0; k < 8; k++) o.set_byte(t + k, static_cast<u8>(k)); break; }
         }
         RT = o;
         break;
       }
       // ---- branches ----
-      case Op::br: next = (PC + static_cast<u32>(si16 * 4)) & 0x3FFFC; break;
-      case Op::bra: next = static_cast<u32>(si16 * 4) & 0x3FFFC; break;
-      case Op::brsl: RT = Quad::from_words(npc, 0, 0, 0); next = (PC + static_cast<u32>(si16 * 4)) & 0x3FFFC; break;
-      case Op::brasl: RT = Quad::from_words(npc, 0, 0, 0); next = static_cast<u32>(si16 * 4) & 0x3FFFC; break;
-      case Op::brz: if (RT.w(0) == 0) next = (PC + static_cast<u32>(si16 * 4)) & 0x3FFFC; break;
-      case Op::brnz: if (RT.w(0) != 0) next = (PC + static_cast<u32>(si16 * 4)) & 0x3FFFC; break;
-      case Op::brhz: if ((RT.w(0) & 0xFFFF) == 0) next = (PC + static_cast<u32>(si16 * 4)) & 0x3FFFC; break;
-      case Op::brhnz: if ((RT.w(0) & 0xFFFF) != 0) next = (PC + static_cast<u32>(si16 * 4)) & 0x3FFFC; break;
+      case Op::br: next = (PC + static_cast<u32>(IMM * 4)) & 0x3FFFC; break;
+      case Op::bra: next = static_cast<u32>(IMM * 4) & 0x3FFFC; break;
+      case Op::brsl: RT = Quad::from_words(npc, 0, 0, 0); next = (PC + static_cast<u32>(IMM * 4)) & 0x3FFFC; break;
+      case Op::brasl: RT = Quad::from_words(npc, 0, 0, 0); next = static_cast<u32>(IMM * 4) & 0x3FFFC; break;
+      case Op::brz: if (RT.w(0) == 0) next = (PC + static_cast<u32>(IMM * 4)) & 0x3FFFC; break;
+      case Op::brnz: if (RT.w(0) != 0) next = (PC + static_cast<u32>(IMM * 4)) & 0x3FFFC; break;
+      case Op::brhz: if ((RT.w(0) & 0xFFFF) == 0) next = (PC + static_cast<u32>(IMM * 4)) & 0x3FFFC; break;
+      case Op::brhnz: if ((RT.w(0) & 0xFFFF) != 0) next = (PC + static_cast<u32>(IMM * 4)) & 0x3FFFC; break;
       case Op::bi: next = RA.w(0) & 0x3FFFC; break;
       case Op::bisl: { const u32 tgt = RA.w(0) & 0x3FFFC; RT = Quad::from_words(npc, 0, 0, 0); next = tgt; break; }
       case Op::biz: if (RT.w(0) == 0) next = RA.w(0) & 0x3FFFC; break;
@@ -371,9 +435,9 @@ StopReason Spu::run(u64 max_insns) {
       case Op::fa: W4(fp::fa(a, b)) break;
       case Op::fs: W4(fp::fs(a, b)) break;
       case Op::fm: W4(fp::fm(a, b)) break;
-      case Op::fma: { Quad o; for (int i = 0; i < 4; i++) o.set_w(i, fp::fma_(RA.w(i), RB.w(i), r[rc].w(i))); r[rt4] = o; break; }
-      case Op::fms: { Quad o; for (int i = 0; i < 4; i++) o.set_w(i, fp::fms_(RA.w(i), RB.w(i), r[rc].w(i))); r[rt4] = o; break; }
-      case Op::fnms: { Quad o; for (int i = 0; i < 4; i++) o.set_w(i, fp::fnms_(RA.w(i), RB.w(i), r[rc].w(i))); r[rt4] = o; break; }
+      case Op::fma: { Quad o; for (int i = 0; i < 4; i++) o.set_w(i, fp::fma_(RA.w(i), RB.w(i), RC.w(i))); RT = o; break; }
+      case Op::fms: { Quad o; for (int i = 0; i < 4; i++) o.set_w(i, fp::fms_(RA.w(i), RB.w(i), RC.w(i))); RT = o; break; }
+      case Op::fnms: { Quad o; for (int i = 0; i < 4; i++) o.set_w(i, fp::fnms_(RA.w(i), RB.w(i), RC.w(i))); RT = o; break; }
       case Op::fceq: W4(MASKW(fp::feq(a, b))) break;
       case Op::fcmeq: W4(MASKW(fp::fmeq(a, b))) break;
       case Op::fcgt: W4(MASKW(fp::fgt(a, b))) break;
@@ -381,10 +445,10 @@ StopReason Spu::run(u64 max_insns) {
       case Op::frest: WI(fp::frest(a)) break;
       case Op::frsqest: WI(fp::frsqest(a)) break;
       case Op::fi: W4(fp::fi(a, b)) break;
-      case Op::cflts: WI(fp::cflts(a, i8)) break;
-      case Op::cfltu: WI(fp::cfltu(a, i8)) break;
-      case Op::csflt: WI(fp::csflt(a, i8)) break;
-      case Op::cuflt: WI(fp::cuflt(a, i8)) break;
+      case Op::cflts: WI(fp::cflts(a, UI8)) break;
+      case Op::cfltu: WI(fp::cfltu(a, UI8)) break;
+      case Op::csflt: WI(fp::csflt(a, UI8)) break;
+      case Op::cuflt: WI(fp::cuflt(a, UI8)) break;
       case Op::fscrrd: RT = Quad::from_words(fpscr[0], fpscr[1], fpscr[2], fpscr[3]); break;
       case Op::fscrwr:
         for (int i = 0; i < 4; i++) fpscr[i] = RA.w(i);
@@ -401,7 +465,7 @@ StopReason Spu::run(u64 max_insns) {
         Quad o;
         for (int i = 0; i < 2; i++) {
           const double x = dp_in(RA.d(i)), y = dp_in(RB.d(i));
-          double v = op == Op::dfa ? x + y : op == Op::dfs ? x - y : x * y;
+          double v = d.op == Op::dfa ? x + y : d.op == Op::dfs ? x - y : x * y;
           o.set_d(i, dp_out(v));
         }
         RT = o;
@@ -412,7 +476,7 @@ StopReason Spu::run(u64 max_insns) {
         for (int i = 0; i < 2; i++) {
           const double x = dp_in(RA.d(i)), y = dp_in(RB.d(i)), z = dp_in(RT.d(i));
           double v;
-          switch (op) {
+          switch (d.op) {
             case Op::dfma: v = std::fma(x, y, z); break;
             case Op::dfms: v = std::fma(x, y, -z); break;
             case Op::dfnms: v = std::fma(-x, y, z); break;
@@ -427,8 +491,8 @@ StopReason Spu::run(u64 max_insns) {
         Quad o;
         for (int i = 0; i < 2; i++) {
           double x = dp_in(RA.d(i)), y = dp_in(RB.d(i));
-          if (op == Op::dfcmeq || op == Op::dfcmgt) { x = std::fabs(x); y = std::fabs(y); }
-          const bool c = (op == Op::dfceq || op == Op::dfcmeq) ? x == y : x > y;
+          if (d.op == Op::dfcmeq || d.op == Op::dfcmgt) { x = std::fabs(x); y = std::fabs(y); }
+          const bool c = (d.op == Op::dfceq || d.op == Op::dfcmeq) ? x == y : x > y;
           o.set_d(i, c ? ~0ull : 0ull);
         }
         RT = o;
@@ -446,12 +510,12 @@ StopReason Spu::run(u64 max_insns) {
         for (int i = 0; i < 2; i++) {
           // double -> single: round to nearest even; the SPU single format has no infinities/denormals: overflow clamps to the largest
           // magnitude (exponent 255 is ordinary there, but a value that does not fit float is clamped like the arithmetic does) and denormals are +0
-          const double d = dp_in(RA.d(i));
+          const double dv = dp_in(RA.d(i));
           const u32 sign = (RA.d(i) >> 63) ? 0x80000000u : 0u;
           u32 out;
-          if (std::isnan(d) || std::isinf(d)) out = sign | 0x7FFFFFFFu;
+          if (std::isnan(dv) || std::isinf(dv)) out = sign | 0x7FFFFFFFu;
           else {
-            const float f = static_cast<float>(d);
+            const float f = static_cast<float>(dv);
             u32 bits;
             std::memcpy(&bits, &f, 4);
             out = std::isinf(f) ? (sign | 0x7FFFFFFFu) : (((bits >> 23) & 0xFF) == 0 ? 0u : bits);
@@ -463,7 +527,7 @@ StopReason Spu::run(u64 max_insns) {
       }
       case Op::dftsv: {
         char buf[96];
-        std::snprintf(buf, sizeof buf, "dftsv (double test special value, imm7=0x%02x) at 0x%05x is not implemented", i7, PC);
+        std::snprintf(buf, sizeof buf, "dftsv (double test special value, imm7=0x%02x) at 0x%05x is not implemented", UI7, PC);
         pc = PC;
         fault(buf);
         return StopReason::Fault;
@@ -480,6 +544,11 @@ done:
 #undef RT
 #undef RA
 #undef RB
+#undef RC
+#undef IMM
+#undef UI16
+#undef UI7
+#undef UI8
 }
 
 }  // namespace ps3rt::spu

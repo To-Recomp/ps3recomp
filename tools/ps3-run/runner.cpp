@@ -599,6 +599,7 @@ int ps3rt_run_main(int argc, char** argv) {
               std::fprintf(stderr, "[route] %.1f s sig %s %s wall %.2f s frames %llu\n", now(), st.text.c_str(), route::signature_hex(sig).c_str(),
                            std::chrono::duration<double>(std::chrono::steady_clock::now() - rt.started).count(),
                            static_cast<unsigned long long>(rsx_gpu ? rsx_gpu->frames_presented() : 0));
+            profile_timeline_mark(st.text.c_str());
             break;
           }
           case route::Step::Quit:

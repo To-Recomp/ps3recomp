@@ -592,7 +592,7 @@ void test_programs() {
     CHECK(cpu.run(10) == StopReason::Stop);
     for (int i = 0; i < 16; i++) CHECK_EQ(cpu.ls()[0x100 + i], static_cast<u8>(i + 1));
     CHECK_EQ(cpu.ls_r32(0x100), 0x01020304u);
-    CHECK_EQ(cpu.r[3].b[0], 0x01);
+    CHECK_EQ(cpu.r[3].byte(0), 0x01);
     CHECK_EQ(cpu.r[3].h(1), 0x0304u);
     CHECK_EQ(cpu.r[3].d(0), 0x0102030405060708ull);
   }
@@ -639,6 +639,24 @@ void test_programs() {
 
 }  // namespace
 
+// Instructions are decoded once per local store word and the decoded copy is trusted only while the word is unchanged: a program that
+// is loaded again, or one that rewrites an instruction it has already run (here the word at 0x10, executed in the first run), runs the new word.
+void test_decoded_instructions_follow_the_local_store() {
+  Spu cpu(&g_mem);
+  load_program(cpu, {s::nop(), s::nop(), s::nop(), s::nop(), s::il(5, 7), s::stop(0)});
+  CHECK(cpu.run(20) == StopReason::Stop);
+  CHECK_EQ(cpu.r[5].w(0), 7u);
+  cpu.r[3] = Q(s::il(5, 9), 0, 0, 0);
+  cpu.ls_w32(0, s::stqa(3, 0x10));  // the program now stores `il r5, 9` over the word at 0x10 and runs on into it
+  cpu.pc = 0;
+  CHECK(cpu.run(20) == StopReason::Stop);
+  CHECK_EQ(cpu.r[5].w(0), 9u);
+  load_program(cpu, {s::il(5, 3), s::stop(0)});  // and a different program at the same addresses
+  cpu.pc = 0;
+  CHECK(cpu.run(20) == StopReason::Stop);
+  CHECK_EQ(cpu.r[5].w(0), 3u);
+}
+
 int main() {
   test_encoders_match_decoder();
   test_arith();
@@ -654,5 +672,6 @@ int main() {
   test_double();
   test_properties();
   test_programs();
+  test_decoded_instructions_follow_the_local_store();
   return finish("spu_test_isa");
 }

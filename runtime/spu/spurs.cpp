@@ -796,7 +796,7 @@ s32 SpursKernel::Env::syscall(Spu& s, u32 num, u32 arg) {
   }
   (void)arg;
   if (!switched && ((num & 0x0F) == SYSCALL_YIELD || (num & 0x0F) == SYSCALL_POLL))
-    host_sleep(std::chrono::microseconds(30));  // a task polling in a loop must not burn a host core
+    precise_sleep(std::chrono::microseconds(30));  // a task polling in a loop must not burn a host core (on Windows a sleep lasts 2 ms)
   if (g_trace) std::fprintf(stderr, "[spurs spu %u] syscall %u rc 0x%x switched %d\n", spu_num, num & 0xF, static_cast<u32>(rc), switched);
   if (switched) {
     // clear the GUID of the task and pick the next one

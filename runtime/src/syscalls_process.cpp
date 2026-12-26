@@ -46,7 +46,7 @@ u64 _sys_ppu_thread_exit(Args& a) { throw ThreadExit{a.u64_(0)}; }
 // burning the core (about 1M yields per second were measured in the title and movie code).
 u64 sys_ppu_thread_yield(Args&) {
   static thread_local u32 run = 0;
-  if ((++run & 15) == 0) std::this_thread::sleep_for(std::chrono::microseconds(50));
+  if ((++run & 15) == 0) hires_sleep(std::chrono::microseconds(50));
   else std::this_thread::yield();
   return R(CELL_OK);
 }

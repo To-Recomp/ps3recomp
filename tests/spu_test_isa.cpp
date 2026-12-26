@@ -657,8 +657,32 @@ void test_decoded_instructions_follow_the_local_store() {
   CHECK_EQ(cpu.r[5].w(0), 3u);
 }
 
+// shufb against the definition in the ISA (control byte 10x -> 00, 110 -> FF, 111 -> 80, else byte 0..31 of ra:rb), random operands and every control class.
+void test_shufb_random_against_definition() {
+  u32 seed = 12345;
+  auto rnd = [&] { seed = seed * 1664525u + 1013904223u; return seed >> 8; };
+  for (int it = 0; it < 3000; it++) {
+    Quad a, b, c, want;
+    u8 ab[16], bb[16], cb[16];
+    for (int i = 0; i < 16; i++) { ab[i] = static_cast<u8>(rnd()); bb[i] = static_cast<u8>(rnd()); cb[i] = static_cast<u8>(rnd()); }
+    a = Quad::from_bytes(ab); b = Quad::from_bytes(bb); c = Quad::from_bytes(cb);
+    for (int i = 0; i < 16; i++) {
+      const u8 k = cb[i];
+      u8 v;
+      if ((k & 0xC0) == 0x80) v = 0x00;
+      else if ((k & 0xE0) == 0xC0) v = 0xFF;
+      else if ((k & 0xE0) == 0xE0) v = 0x80;
+      else v = (k & 0x1F) < 16 ? ab[k & 0x1F] : bb[(k & 0x1F) - 16];
+      want.set_byte(i, v);
+    }
+    Regs r; r.a = a; r.b = b; r.c = c;
+    CHECK_Q(ex(s::shufb(RT, RA, RB, RC), r), want);
+  }
+}
+
 int main() {
   test_encoders_match_decoder();
+  test_shufb_random_against_definition();
   test_arith();
   test_multiply();
   test_logic();

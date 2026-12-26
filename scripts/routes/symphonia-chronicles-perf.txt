@@ -30,7 +30,7 @@ mark field
 shot shots/02-field.png
 wait 20
 mark field_stand
-patrol 3 128 255 255 128 128 0 0 128 until flash timeout 240
+patrol 3 128 255 255 128 128 0 0 128 until flash timeout 900
 mark walk
 tap CROSS 0.3 2 for 24
 shot shots/03-battle.png

@@ -22,6 +22,18 @@ inline std::chrono::microseconds host_wait_time(std::chrono::microseconds d) {
 // std::this_thread::sleep_for with the same rule: libc++ on Windows truncates to whole milliseconds, so a sleep of 30 us is Sleep(0), a busy yield loop.
 inline void host_sleep(std::chrono::microseconds d) { std::this_thread::sleep_for(host_wait_time(d)); }
 
+// A guest sleep (sys_timer_usleep): on Windows a sleep is at least a timer tick (1-2 ms) however short, which turns a game's 300 us polling loop into 2 ms steps and lengthens every
+// wait of the frame. The last 1.5 ms of a Windows sleep yield the core until the time is up instead; other hosts sleep.
+inline void precise_sleep(std::chrono::microseconds d) {
+#if defined(_WIN32)
+  const auto until = std::chrono::steady_clock::now() + d;
+  if (d > std::chrono::microseconds(1500)) std::this_thread::sleep_for(d - std::chrono::microseconds(1500));
+  while (std::chrono::steady_clock::now() < until) std::this_thread::yield();
+#else
+  std::this_thread::sleep_for(d);
+#endif
+}
+
 template <class Pred>
 bool timed_wait(std::condition_variable& cv, std::unique_lock<std::mutex>& lk, std::chrono::microseconds d, Pred pred) {
   return cv.wait_for(lk, host_wait_time(d), pred);

@@ -4,6 +4,7 @@
 #include <cstdio>
 
 #include "ps3rt/spu.hpp"
+#include "ps3rt/timed_wait.hpp"
 #include "spu_float.hpp"
 #include "spu_isa.hpp"
 
@@ -102,7 +103,7 @@ StopReason Spu::run(u64 max_insns) {
       if (stop_req_.load(std::memory_order_relaxed)) { result = StopReason::Terminated; break; }
       if (pause_req_.load(std::memory_order_relaxed)) {
         std::unique_lock<std::mutex> lk(m_);
-        while (pause_req_.load() && !stop_req_.load()) cv_.wait_for(lk, std::chrono::milliseconds(1));
+        while (pause_req_.load() && !stop_req_.load()) timed_wait(cv_, lk, std::chrono::milliseconds(1));
         if (stop_req_.load()) { result = StopReason::Terminated; break; }
       }
     }

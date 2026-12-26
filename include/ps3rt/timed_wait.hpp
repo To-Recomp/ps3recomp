@@ -9,10 +9,11 @@ namespace ps3rt {
 
 // The wait time to hand to condition_variable::wait_for. libc++ on Windows (the Zig build) passes whole milliseconds to the OS, rounded down: a wait of
 // 500 us becomes a wait of 0 and returns at once, so a thread that waits in a loop for something with a short timeout spins a core instead of sleeping. Windows waits
-// are therefore rounded up to a whole millisecond (the timer tick is a millisecond there anyway); other hosts keep the microseconds asked.
+// are therefore rounded up to a whole millisecond plus one: a wait of exactly 1 ms is computed against a clock that has moved on by the time the library looks
+// at it, so it too is truncated to 0 (the idle SPURS threads spun on that: three cores). Other hosts keep the microseconds asked.
 inline std::chrono::microseconds host_wait_time(std::chrono::microseconds d) {
 #if defined(_WIN32)
-  return d.count() <= 0 ? d : std::chrono::microseconds(((d.count() + 999) / 1000) * 1000);
+  return d.count() <= 0 ? d : std::chrono::microseconds(((d.count() + 999) / 1000 + 1) * 1000);
 #else
   return d;
 #endif

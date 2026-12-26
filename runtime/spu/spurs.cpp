@@ -373,7 +373,7 @@ s32 SpursKernel::wait_workload_shutdown(u32 wid, const std::function<bool()>& ca
     else empty = !read_bits(ops_, wk_[wid].taskset + tsoff::enabled).any();
     if (empty && wk_[wid].contention.load() == 0) break;
     if (cancelled && cancelled()) return CELL_SPURS_POLICY_MODULE_ERROR_STAT;
-    cv_.wait_for(lk, std::chrono::milliseconds(2));
+    timed_wait(cv_, lk, std::chrono::milliseconds(2));
   }
   wk_[wid].in_use = false;
   host_.mem[state_ea(wid)] = SPURS_WKL_STATE_NON_EXISTENT;
@@ -447,7 +447,7 @@ void SpursKernel::spu_main(u32 spu_num) {
       if (!w && avoid != 0xFFFFFFFFu) w = pick(spu_num, 0xFFFFFFFFu);
       if (!w) {
         const u64 gen = wake_gen_.load();
-        cv_.wait_for(lk, std::chrono::milliseconds(1), [&] { return stop_.load() || wake_gen_.load() != gen; });
+        timed_wait(cv_, lk, std::chrono::milliseconds(1), [&] { return stop_.load() || wake_gen_.load() != gen; });
         avoid = 0xFFFFFFFFu;
         continue;
       }
@@ -928,7 +928,7 @@ void SpursJobQueue::wait_idle(u32 port, const std::function<bool()>& cancelled) 
     const u32 n = port ? outstanding[port] : total;
     if (n == 0) return;
     if (cancelled && cancelled()) return;
-    cv.wait_for(lk, std::chrono::milliseconds(2));
+    timed_wait(cv, lk, std::chrono::milliseconds(2));
   }
 }
 

@@ -12,7 +12,7 @@ struct Block {
   u32 addr;          // local store address of the first instruction
   u32 len;           // instructions
   const u32* words;  // the `len` words as they sit in the local store (host order load of the big-endian bytes)
-  StopReason (*fn)(Spu&, u8* ls);
+  StopReason (*fn)(Spu&, u8* __restrict ls);
   Block* next;       // other images with a block at the same address (set by register_blocks)
 };
 

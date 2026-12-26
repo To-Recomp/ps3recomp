@@ -196,7 +196,7 @@ std::vector<std::string> write_spu_sources(const std::string& out_dir, const std
                 std::snprintf(buf, sizeof buf, "0x%08Xu,", raw);
                 text += buf;
             }
-            std::snprintf(buf, sizeof buf, "};\nps3rt::spu::StopReason b%zu([[maybe_unused]] Spu& s, [[maybe_unused]] ps3rt::spu::u8* ls) {\n  ps3rt::spu::u32 next;\n", i);
+            std::snprintf(buf, sizeof buf, "};\nps3rt::spu::StopReason b%zu([[maybe_unused]] Spu& s, [[maybe_unused]] ps3rt::spu::u8* __restrict ls) {\n  ps3rt::spu::u32 next;\n", i);
             text += buf;
             const bool rz = wants_round_zero(b.words);
             if (rz)

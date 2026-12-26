@@ -158,7 +158,7 @@ inline u64 dp_out(double d) {
 // Executes one instruction. `next` comes in as PC + 4 and goes out as the address of the next instruction. StopReason::None: keep running;
 // anything else: run() returns it (this->pc is set).
 template <Op SOP, bool RZ>
-PS3RT_SPU_INLINE StopReason Spu::exec(const DecodedInsn& d, const u32 PC, u32& next, u8* const LS, const bool watch) {
+PS3RT_SPU_INLINE StopReason Spu::exec(const DecodedInsn& d, const u32 PC, u32& next, u8* __restrict const LS, const bool watch) {
   using namespace ops;
   Quad* const r = this->r;
   const u32 npc = next;

@@ -2,6 +2,7 @@
 #include "spu_recomp.hpp"
 
 #include <array>
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 
@@ -22,23 +23,35 @@ void register_blocks(Block* blocks, std::size_t n) {
   }
 }
 
+namespace {
+// inline comparison: a memcmp call per block shows up in the profile (blocks are a few words long)
+inline bool matches(const Block* b, const u8* code) {
+  u32 i = 0;
+  for (; i + 2 <= b->len; i += 2) {
+    std::uint64_t have, want;
+    std::memcpy(&have, code + i * 4, 8);
+    std::memcpy(&want, b->words + i, 8);
+    if (have != want) return false;
+  }
+  if (i == b->len) return true;
+  u32 have;
+  std::memcpy(&have, code + i * 4, 4);
+  return have == b->words[i];
+}
+}  // namespace
+
 const Block* find_block(u32 pc, const u8* ls) {
+  // the images of a game share addresses: the block that matched last there is tried first
+  static std::array<std::atomic<const Block*>, kLsSize / 4> last{};
+  std::atomic<const Block*>& hint = last[pc >> 2];
+  const u8* code = ls + pc;
+  const Block* h = hint.load(std::memory_order_relaxed);
+  if (h && matches(h, code)) return h;
   for (const Block* b = heads()[pc >> 2]; b; b = b->next) {
-    // inline comparison: a memcmp call per block shows up in the profile (blocks are a few words long)
-    const u8* code = ls + pc;
-    u32 i = 0;
-    for (; i + 2 <= b->len; i += 2) {
-      std::uint64_t have, want;
-      std::memcpy(&have, code + i * 4, 8);
-      std::memcpy(&want, b->words + i, 8);
-      if (have != want) break;
+    if (b != h && matches(b, code)) {
+      hint.store(b, std::memory_order_relaxed);
+      return b;
     }
-    if (i + 1 == b->len) {
-      u32 have;
-      std::memcpy(&have, code + i * 4, 4);
-      if (have == b->words[i]) ++i;
-    }
-    if (i == b->len) return b;
   }
   return nullptr;
 }

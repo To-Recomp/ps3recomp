@@ -14,7 +14,7 @@ namespace {
 
 // Stands for a translation of `il r4, 5` at 0x100 but sets r4 to 99: the value tells which of the two ran.
 u32 g_words[1];
-ps3rt::spu::StopReason marker_block(Spu& s, ps3rt::spu::u8* ls) {
+ps3rt::spu::StopReason marker_block(Spu& s, ps3rt::spu::u8* __restrict ls) {
   u32 next;
   PS3RT_SPU_I(il, 0x100u, g_words[0], 4, 0, 0, 0, 99)
   s.pc = next;

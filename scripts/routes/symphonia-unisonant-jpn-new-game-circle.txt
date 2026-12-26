@@ -1,0 +1,133 @@
+# Tales of Symphonia (PS3, Japan, BLJS10231), fresh user data: opening movie -> title -> New Game -> classroom -> out of the classroom (Genis and Colette join,
+# the hole in the wall, the school corridor and its exit) -> Iselia (Frank, Genis, Colette) -> the Memory Circle: the game's own save (stand on the circle, CIRCLE).
+# Follows the screen; the walk from the classroom door to the corridor is by time (the classroom has no screen of its own for it), so a machine that is much slower
+# or faster only waits longer. The first run installs the game data (a few seconds, 1 GB written to the user folder).
+# Run: ps3-run <PS3_GAME> --headless --pad-clock flips --time-scale 4 --user-dir <dir> --script this-file --exit-after 3000   (the title id selects Japanese and circle)
+include symphonia-unisonant-jpn-screens.txt
+autoshot shots/auto 10
+wait 30
+tap START 0.3 2 until dlg timeout 300
+tap CIRCLE 0.3 3 until school timeout 1500
+mark school
+shot shots/01-classroom.png
+wait 5
+# to the left wall: Lloyd walks out along the front of the desks to the door (Genis stops him: "Where are you going?"), the scene with Genis and Colette
+stick 0 128 14
+stick 128 0 6
+stick 0 128 8
+stick 128 0 8
+stick 0 128 8
+stick 0 255 6
+stick 0 128 6
+tap CIRCLE 0.3 2 for 100
+mark party
+shot shots/02-party-joined.png
+# the hole in the wall (CIRCLE at the "examine" prompt: Colette gets her title); Lloyd faces up first
+stick 128 0 0.6
+tap CIRCLE 0.3 2 for 30
+shot shots/03-hole.png
+tap CIRCLE 0.3 2 for 30
+# the door to the school corridor: down-left, left, until the corridor shows (a press of CIRCLE closes an "examine" text if one was opened)
+stick 0 255 1
+stick 0 128 6
+tap CIRCLE 0.3 2 for 1
+stick 0 255 1
+stick 0 128 6
+tap CIRCLE 0.3 2 for 1
+stick 0 255 1
+stick 0 128 6
+tap CIRCLE 0.3 2 for 1
+stick 0 255 1
+stick 0 128 6
+tap CIRCLE 0.3 2 for 1
+stick 0 255 1
+stick 0 128 6
+tap CIRCLE 0.3 2 for 1
+stick 0 255 1
+stick 0 128 6
+tap CIRCLE 0.3 2 for 1
+waitfor corr0,corr1,corr2 timeout 40
+mark corridor
+shot shots/04-corridor.png
+wait 1
+# the exit is at the near end of the corridor (a "circle: exit" bar shows at the bottom right)
+stick 128 255 12
+stick 255 255 6
+tap CIRCLE 0.3 2 for 6
+mark outside
+wait 20
+# Iselia: Frank, Genis and Colette talk; the dialogs need CIRCLE
+tap CIRCLE 0.3 2 for 40
+shot shots/05-village-talk.png
+tap CIRCLE 0.3 2 for 30
+wait 8
+mark village
+shot shots/06-village.png
+# right, past the Memory Circle, to where the camera stops; then back left in small steps (the circle is small) with CIRCLE after each: the first press shows the explanation
+# of the Memory Circle, a later one saves (the bar "circle: save" shows on the circle)
+walk 255 128 until jlimit timeout 40
+wait 1
+stick 0 40 0.1
+wait 1.2
+tap CIRCLE 0.2 1 for 1
+wait 1
+stick 0 40 0.1
+wait 1.2
+tap CIRCLE 0.2 1 for 1
+wait 1
+stick 0 40 0.1
+wait 1.2
+tap CIRCLE 0.2 1 for 1
+wait 1
+stick 0 40 0.1
+wait 1.2
+tap CIRCLE 0.2 1 for 1
+wait 1
+stick 0 40 0.1
+wait 1.2
+tap CIRCLE 0.2 1 for 1
+wait 1
+stick 0 40 0.1
+wait 1.2
+tap CIRCLE 0.2 1 for 1
+wait 1
+stick 0 40 0.1
+wait 1.2
+tap CIRCLE 0.2 1 for 1
+wait 1
+stick 0 40 0.1
+wait 1.2
+tap CIRCLE 0.2 1 for 1
+wait 1
+stick 0 40 0.1
+wait 1.2
+tap CIRCLE 0.2 1 for 1
+wait 1
+stick 0 40 0.1
+wait 1.2
+tap CIRCLE 0.2 1 for 1
+wait 1
+stick 0 40 0.1
+wait 1.2
+tap CIRCLE 0.2 1 for 1
+wait 1
+stick 0 40 0.1
+wait 1.2
+tap CIRCLE 0.2 1 for 1
+wait 1
+stick 0 40 0.1
+wait 1.2
+tap CIRCLE 0.2 1 for 1
+wait 1
+stick 0 40 0.1
+wait 1.2
+tap CIRCLE 0.2 1 for 1
+wait 1
+waitfor jprompt timeout 10
+mark circle
+shot shots/07-memory-circle.png
+tap CIRCLE 0.3 2 for 4
+wait 6
+mark saved
+shot shots/08-saved.png
+quit

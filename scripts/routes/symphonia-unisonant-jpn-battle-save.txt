@@ -1,0 +1,31 @@
+# Tales of Symphonia (PS3, Japan, BLJS10231): load the save made on the Memory Circle in Iselia (symphonia-unisonant-jpn-new-game-circle.txt) -> out of the village by
+# the north arch (a cutscene: a monster, Lloyd, Genis and Colette) -> the first two field battles (the party fights on its own; CIRCLE closes the messages) -> back to
+# the Memory Circle (walks left-down at half tilt until the view is the one of a load on the circle) -> the game's own save there -> quit.
+# (The field menu has no Save in this game: System offers Load and Customize only.)
+# The title shows no screen of its own with a save: START takes the title to the save at once (the route taps START until the village on the circle shows).
+# Run: ps3-run <PS3_GAME> --headless --pad-clock flips --time-scale 4 --user-dir <dir> --script this-file --exit-after 1200
+include symphonia-unisonant-jpn-screens.txt
+autoshot shots/auto 5
+wait 30
+tap START 0.3 2 until jloaded timeout 200
+mark loaded
+shot shots/01-loaded.png
+wait 2
+stick 255 128 3
+stick 255 60 4
+mark monster
+shot shots/02-monster.png
+tap CIRCLE 0.3 2 until flash timeout 90
+mark battle1
+tap CIRCLE 0.3 2 for 100
+mark after
+shot shots/03-after-battles.png
+# half tilt: the circle is small and the view must match on two polls in a row
+walk 68 150 until jloaded timeout 60
+mark circle
+shot shots/04-memory-circle.png
+tap CIRCLE 0.3 2 for 4
+wait 6
+mark saved
+shot shots/05-saved.png
+quit

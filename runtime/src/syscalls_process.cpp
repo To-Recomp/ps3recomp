@@ -5,6 +5,7 @@
 #include <thread>
 
 #include "internal.hpp"
+#include "ps3rt/timed_wait.hpp"
 #include "libs.hpp"
 
 namespace ps3rt {
@@ -129,7 +130,7 @@ u64 sys_time_get_rtc(Args& a) {
 }
 
 u64 sys_timer_usleep(Args& a) {
-  std::this_thread::sleep_for(std::chrono::microseconds(scaled_host_us(a.u64_(0))));
+  precise_sleep(std::chrono::microseconds(scaled_host_us(a.u64_(0))));
   return R(CELL_OK);
 }
 u64 sys_timer_sleep(Args& a) {

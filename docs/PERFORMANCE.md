@@ -11,12 +11,13 @@ the library calls and syscalls that kept a thread busy or blocked per call site 
 
 | phase | Linux before | Linux after | Windows before | Windows after |
 |---|---|---|---|---|
-| title -> Load Game | 29.1 | 48.3 | 22.7 | 37.5 |
-| loading | 27.5 | 45.9 | 22.5 | 34.3 |
-| field | 31.2 | 60.0 | 28.6 | 45.2 |
-| battle (24 s) | 29.7 | 54.9 | not reached | not reached |
+| title -> Load Game (movie, menu) | 29.1 | 49.0 | 22.7 | 37.3 |
+| loading | 27.5 | 46.5 | 22.5 | 32.7 |
+| field | 31.2 | 60.0 | 28.6 | 45.0 |
+| field battle (24 s) | 29.7 | 55.0 | not reached | not reached |
 
+Title/loading on Linux: the GPU is idle there; the SPU movie decode (about 1.4 cores of interpreted SPU code) is the limit.
 Root cause of the 30 fps cadence: the game's command stream waits (semaphore acquire on label 192) for a label its vblank handler sets after its flip handler cleared it.
 The runtime ran the vblank handler before the flip handler of the same vblank, so the label was only set one vblank later. The flip that completes at a vblank now reports first.
 The write-back of a 1280x720 target for a 1280x256 texture at its base (7 ms Linux, 11 ms Windows per frame) is now a GPU copy.
-Open: on Windows the SPURS worker threads still use about 4.9 cores in the field (long SPU task slices, Linux 0.2), which caps Windows at about 45 fps.
+Open: on Windows the SPURS worker threads still use about 4.9 cores in the field (SPU task slices of 800 ms without a syscall, Linux 0.2). Idle channel polls, repeated getllar and repeated identical DMA gets are throttled now but are not the cause (about 500 polls/s); the cause is not found. It caps Windows at about 45 fps.

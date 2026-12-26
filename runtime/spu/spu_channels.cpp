@@ -6,6 +6,7 @@
 #include "ps3rt/profile.hpp"
 #include "ps3rt/spu.hpp"
 #include "ps3rt/timed_wait.hpp"
+#include "spu_decode.hpp"
 
 namespace ps3rt::spu {
 
@@ -56,7 +57,7 @@ void copy_from_host(u8* dst_ls, const u8* src, u32 size) {  // GET
 }  // namespace
 
 Spu::Spu(SpuEnv* env) : env_(env), ls_(kLsSize) { reset(); }
-Spu::~Spu() = default;
+Spu::~Spu() = default;  // DecodeCache is complete here
 
 void Spu::reset() {
   for (auto& q : r) q = Quad::zero();

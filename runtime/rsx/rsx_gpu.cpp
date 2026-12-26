@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
@@ -620,6 +621,17 @@ void RsxGpu::Impl::stats_tick() {
   const double dt = std::chrono::duration<double>(now - last).count();
   if (dt < 1.0) return;
   const RsxStats& c = g_rsx_stats;
+  // One write for the whole report, made by another thread: a write to a redirected stderr can take milliseconds on Windows (a log file under a virus
+  // scanner) and the GPU thread would lose whole frames to it once a second.
+  std::string report;
+  auto append = [&report](const char* fmt, ...) {
+    char line[512];
+    va_list ap;
+    va_start(ap, fmt);
+    std::vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    report += line;
+  };
   static u64 vb_prev = 0;
   const u64 vb_now = g_rsx_vblanks.load(std::memory_order_relaxed);
 #if defined(__linux__)
@@ -627,21 +639,24 @@ void RsxGpu::Impl::stats_tick() {
   timespec ts;
   clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
   const double cpu_now = ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
-  std::fprintf(stderr, "[rsx stats] GPU thread CPU time %.0f ms/s; ", (cpu_now - cpu_prev) / dt);
+  append("[rsx stats] GPU thread CPU time %.0f ms/s; ", (cpu_now - cpu_prev) / dt);
   cpu_prev = cpu_now;
 #endif
-  std::fprintf(stderr, "[rsx stats] %.0f flips/s, %llu draws/s (%llu vertices), draw %.0f ms (vertex decode %.0f ms), vblank wait %.0f ms, texture uploads %llu, shader compiles %llu\n",
+  append("[rsx stats] %.0f flips/s, %llu draws/s (%llu vertices), draw %.0f ms (vertex decode %.0f ms), vblank wait %.0f ms, texture uploads %llu, shader compiles %llu\n",
                (c.flips - prev.flips) / dt, static_cast<unsigned long long>((c.draws - prev.draws) / dt), static_cast<unsigned long long>((c.vertices - prev.vertices) / dt),
                (c.draw_us - prev.draw_us) / 1000.0 / dt, (c.vertex_us - prev.vertex_us) / 1000.0 / dt, (c.flip_wait_us - prev.flip_wait_us) / 1000.0 / dt,
                static_cast<unsigned long long>(c.tex_uploads - prev.tex_uploads), static_cast<unsigned long long>(c.shader_compiles - prev.shader_compiles));
-  std::fprintf(stderr, "[rsx stats] %.0f vblanks/s, texture lookup+upload %.0f ms (surface write-back %.0f ms of it), %llu GPU copies of render target rows, present+swap %.0f ms, FIFO empty (waiting for the guest) %.0f ms\n", static_cast<double>(vb_now - vb_prev) / dt,
+  append("[rsx stats] %.0f vblanks/s, texture lookup+upload %.0f ms (surface write-back %.0f ms of it), %llu GPU copies of render target rows, present+swap %.0f ms, FIFO empty (waiting for the guest) %.0f ms\n", static_cast<double>(vb_now - vb_prev) / dt,
                (c.tex_us - prev.tex_us) / 1000.0 / dt, (c.flush_us - prev.flush_us) / 1000.0 / dt, static_cast<unsigned long long>((c.tex_gpu_copies - prev.tex_gpu_copies) / dt), (c.present_us - prev.present_us) / 1000.0 / dt, (c.fifo_idle_us - prev.fifo_idle_us) / 1000.0 / dt);
-  std::fprintf(stderr, "[rsx stats] draw() sections ms/s: targets %.0f, fragment program %.0f, vertex program %.0f, uniforms %.0f, state+textures %.0f, geometry %.0f; surface creations %llu, write-backs %llu\n",
+  append("[rsx stats] draw() sections ms/s: targets %.0f, fragment program %.0f, vertex program %.0f, uniforms %.0f, state+textures %.0f, geometry %.0f; surface creations %llu, write-backs %llu\n",
                (c.sec_us[0] - prev.sec_us[0]) / 1000.0 / dt, (c.sec_us[1] - prev.sec_us[1]) / 1000.0 / dt, (c.sec_us[2] - prev.sec_us[2]) / 1000.0 / dt,
                (c.sec_us[3] - prev.sec_us[3]) / 1000.0 / dt, (c.sec_us[4] - prev.sec_us[4]) / 1000.0 / dt, (c.sec_us[5] - prev.sec_us[5]) / 1000.0 / dt, static_cast<unsigned long long>(c.sec_us[6] - prev.sec_us[6]), static_cast<unsigned long long>(c.sec_us[7] - prev.sec_us[7]));
+  append("[rsx stats] flips by vblanks since the previous one: 1 %llu, 2 %llu, 3 %llu, 4+ %llu\n", static_cast<unsigned long long>(c.flip_gap[0] - prev.flip_gap[0]),
+               static_cast<unsigned long long>(c.flip_gap[1] - prev.flip_gap[1]), static_cast<unsigned long long>(c.flip_gap[2] - prev.flip_gap[2]), static_cast<unsigned long long>(c.flip_gap[3] - prev.flip_gap[3]));
   vb_prev = vb_now;
   prev = c;
   last = now;
+  std::thread([report = std::move(report)] { std::fwrite(report.data(), 1, report.size(), stderr); }).detach();
 }
 
 void RsxGpu::Impl::do_flip(u32 id) {
@@ -652,6 +667,13 @@ void RsxGpu::Impl::do_flip(u32 id) {
   wait_vblank();
   g_rsx_stats.flip_wait_us += std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - fw0).count();
   ++g_rsx_stats.flips;
+  {
+    static u64 last_vb = 0;
+    const u64 vb = g_rsx_vblanks.load(std::memory_order_relaxed);
+    const u64 gap = vb - last_vb;
+    last_vb = vb;
+    ++g_rsx_stats.flip_gap[gap <= 1 ? 0 : gap >= 4 ? 3 : gap - 1];
+  }
   stats_tick();
   const Display& d = display[id];
   int ww = 0, wh = 0;

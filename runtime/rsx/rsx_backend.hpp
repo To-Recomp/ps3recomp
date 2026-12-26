@@ -55,6 +55,7 @@ struct FramePixels {
 struct RsxStats {
   u64 draws = 0, tex_uploads = 0, tex_upload_us = 0, shader_compiles = 0, draw_us = 0, vertex_us = 0, flips = 0, flip_wait_us = 0, surface_flushes = 0, vertices = 0;
   u64 tex_gpu_copies = 0, tex_us = 0, present_us = 0, fifo_idle_us = 0, flush_us = 0;  // texture lookup+upload, present+swap, GPU thread waiting for the guest, surface write-backs
+  u64 flip_gap[4] = {};  // flips by the vblanks since the previous flip was shown: 1 (on time), 2, 3, 4 or more
   u64 sec_us[8] = {};  // draw() sections: 0 targets, 1 fragment program, 2 vertex program, 3 uniforms, 4 state+textures, 5 geometry upload+draw
 };
 extern RsxStats g_rsx_stats;  // written by the GPU thread only

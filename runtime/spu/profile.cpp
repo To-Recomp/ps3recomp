@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -27,7 +28,7 @@ namespace {
 
 // Thread class: the name without its trailing digits ("ppu-12" -> "ppu-", "spu0" -> "spu").
 std::string class_of(std::string name) {
-  if (name.compare(0, 3, "ppu") == 0) return name;  // every guest PPU thread on its own line
+  if (name.compare(0, 3, "ppu") == 0 || name.compare(0, 5, "spurs") == 0) return name;  // every guest PPU thread and every SPURS SPU on its own line
   while (!name.empty() && (name.back() >= '0' && name.back() <= '9')) name.pop_back();
   while (!name.empty() && (name.back() == '-' || name.back() == '_')) name.pop_back();
   return name.empty() ? "other" : name;
@@ -151,6 +152,57 @@ std::map<unsigned long, Sample> sample_threads() {
 
 }  // namespace
 
+// PS3RT_TIMELINE=<from s>:<ms> opens the window that many seconds into the run; PS3RT_TIMELINE=@<mark>[+<s>]:<ms> opens it <s> seconds after
+// the route's `mark <mark>` step (a moment the clock cannot name: the first battle of a patrol).
+namespace {
+std::string g_tl_mark;
+double g_tl_delay = -1, g_tl_ms = 0;
+std::atomic<bool> g_tl_started{false};
+
+void parse_timeline_env() {
+  const char* e = std::getenv("PS3RT_TIMELINE");
+  if (!e) return;
+  if (*e == '@') {
+    const char* colon = std::strchr(e, ':');
+    if (!colon || std::sscanf(colon + 1, "%lf", &g_tl_ms) != 1) return;
+    std::string spec(e + 1, colon);
+    g_tl_delay = 0;
+    const size_t plus = spec.find('+');
+    if (plus != std::string::npos) g_tl_delay = std::atof(spec.c_str() + plus + 1), spec.resize(plus);
+    g_tl_mark = spec;
+  } else {
+    std::sscanf(e, "%lf:%lf", &g_tl_delay, &g_tl_ms);
+  }
+}
+
+// Records the window and prints it, in time order, in one write (a write per line costs about a millisecond on Windows with a redirected stderr).
+void run_timeline(double delay_s, double ms) {
+  if (g_tl_started.exchange(true)) return;
+  set_thread_name("timeline");
+  std::this_thread::sleep_for(std::chrono::duration<double>(delay_s));
+  g_tl.assign(1u << 20, TlEvent{});
+  g_tl_n = 0;
+  g_tl_t0 = std::chrono::steady_clock::now();
+  g_timeline_on = true;
+  std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(ms));
+  g_timeline_on = false;
+  const size_t n = std::min(g_tl_n.load(), g_tl.size());
+  std::sort(g_tl.begin(), g_tl.begin() + n, [](const TlEvent& x, const TlEvent& y) { return x.t_ns - x.dur_ns < y.t_ns - y.dur_ns; });
+  std::string text;
+  char line[192];
+  std::snprintf(line, sizeof line, "[timeline] %zu events in %.0f ms (start of call, thread, what, duration, call site, first argument, result)\n", n, ms);
+  text += line;
+  for (size_t i = 0; i < n; ++i) {
+    const TlEvent& e = g_tl[i];
+    std::snprintf(line, sizeof line, "[timeline] %10.3f ms %-8s %-28s %8.3f ms lr 0x%08x a 0x%llx b 0x%llx\n", (e.t_ns - e.dur_ns) / 1e6, e.thread, e.name, e.dur_ns / 1e6, e.lr, e.a, e.b);
+    text += line;
+  }
+  std::fwrite(text.data(), 1, text.size(), stderr);
+  std::fflush(stderr);
+}
+}  // namespace
+
+
 void set_thread_name(const char* name) {
   std::strncpy(t_name, name, 15);
 #if defined(_WIN32)
@@ -175,8 +227,13 @@ void profile_count(int which) { g_counts[which].fetch_add(1, std::memory_order_r
 
 bool profile_enabled() { return g_enabled.load(std::memory_order_relaxed); }
 
+void profile_timeline_mark(const char* name) {
+  if (g_tl_mark.empty() || g_tl_mark != name || g_tl_ms <= 0 || !g_enabled.load(std::memory_order_relaxed)) return;
+  std::thread([] { run_timeline(g_tl_delay, g_tl_ms); }).detach();
+}
+
 void profile_call(const char* name, unsigned caller_lr, long long ns, unsigned long long arg0, unsigned long long result) {
-  if (g_timeline_on.load(std::memory_order_relaxed) && (ns >= 20000 || std::strncmp(name, "cellGcm", 7) == 0)) timeline_add(name, caller_lr, ns, arg0, result);
+  if (g_timeline_on.load(std::memory_order_relaxed) && (ns >= 20000 || std::strstr(name, "Flip") != nullptr)) timeline_add(name, caller_lr, ns, arg0, result);
   if (!t_tally) {
     t_tally = new ThreadTally;
     std::lock_guard<std::mutex> lk(g_tallies_m);
@@ -196,30 +253,10 @@ void start_profile_report(double interval_s) {
   if (started.exchange(true)) return;
   g_enabled = true;
   if (!(interval_s > 0)) interval_s = 1.0;
-  double tl_from = -1, tl_ms = 0;
-  if (const char* e = std::getenv("PS3RT_TIMELINE")) std::sscanf(e, "%lf:%lf", &tl_from, &tl_ms);
-  std::thread([interval_s, tl_from, tl_ms] {
+  parse_timeline_env();
+  std::thread([interval_s] {
     set_thread_name("profile");
-    if (tl_from >= 0 && tl_ms > 0) {
-      std::thread([tl_from, tl_ms] {
-        set_thread_name("timeline");
-        std::this_thread::sleep_for(std::chrono::duration<double>(tl_from));
-        g_tl.assign(1u << 20, TlEvent{});
-        g_tl_n = 0;
-        g_tl_t0 = std::chrono::steady_clock::now();
-        g_timeline_on = true;
-        std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(tl_ms));
-        g_timeline_on = false;
-        const size_t n = std::min(g_tl_n.load(), g_tl.size());
-        std::sort(g_tl.begin(), g_tl.begin() + n, [](const TlEvent& x, const TlEvent& y) { return x.t_ns - x.dur_ns < y.t_ns - y.dur_ns; });
-        std::fprintf(stderr, "[timeline] %zu events in %.0f ms (start of call, thread, what, duration, call site, first argument, result)\n", n, tl_ms);
-        for (size_t i = 0; i < n; ++i) {
-          const TlEvent& e = g_tl[i];
-          std::fprintf(stderr, "[timeline] %10.3f ms %-8s %-28s %8.3f ms lr 0x%08x a 0x%llx b 0x%llx\n", (e.t_ns - e.dur_ns) / 1e6, e.thread, e.name, e.dur_ns / 1e6, e.lr, e.a, e.b);
-        }
-        std::fflush(stderr);
-      }).detach();
-    }
+    if (g_tl_mark.empty() && g_tl_ms > 0 && g_tl_delay >= 0) std::thread([] { run_timeline(g_tl_delay, g_tl_ms); }).detach();
     using clock = std::chrono::steady_clock;
     auto prev = sample_threads();
     auto t0 = clock::now();

@@ -29,35 +29,55 @@ constexpr u32 kLsSize = 0x40000;
 constexpr u32 kLsMask = kLsSize - 1;
 
 // ---- 128-bit register ------------------------------------------------------------------------------------------------
-// Lane order: the register is kept as 16 bytes in ARCHITECTURAL order, byte 0 = leftmost = most significant byte of word 0
-// (the same bytes a `stqd` leaves in local storage and a DMA puts in main memory, no swapping on the way). Word i is bytes
-// [4i, 4i+4) read big-endian; the "preferred slot" of scalar instructions is word 0 (bytes 0..3), halfword 1 of word 0 is bytes 2..3,
-// byte 3, doubleword 0 = bytes 0..7. Accessors swap on little-endian hosts.
+// The register is the 128-bit big-endian value of the ISA (byte 0 = leftmost = most significant byte of word 0) held as a little-endian
+// integer: architectural byte i is b_[15 - i], word i is w_[3 - i], halfword i is h_[7 - i], doubleword i is d_[1 - i]. Every element is then a
+// host integer with the value the ISA gives it, so the lane-wise instructions work on w_/h_/b_ directly (the lanes are independent of
+// each other, their order does not matter) and the compiler vectorises them; only the instructions that name positions (shufb, byte
+// shifts and rotates, gather/scatter bits, "preferred slot" word 0) go through w(i)/byte(i) and friends. Local storage and DMA keep the
+// architectural byte order: ls_rq/ls_wq reverse the 16 bytes. The "preferred slot" of scalar instructions is word 0, halfword 1 of word 0 is
+// halfword 1, byte 3, doubleword 0.
 #if defined(_MSC_VER) || (defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
 #define PS3_SPU_HOST_LE 1
 #else
 #define PS3_SPU_HOST_LE 0
 #endif
+static_assert(PS3_SPU_HOST_LE, "the SPU register layout assumes a little-endian host");
 
+#if defined(__GNUC__) || defined(__clang__)
+inline u16 bswap16(u16 v) { return __builtin_bswap16(v); }
+inline u32 bswap32(u32 v) { return __builtin_bswap32(v); }
+inline u64 bswap64(u64 v) { return __builtin_bswap64(v); }
+#else
 inline u16 bswap16(u16 v) { return static_cast<u16>((v >> 8) | (v << 8)); }
 inline u32 bswap32(u32 v) { return (v >> 24) | ((v >> 8) & 0xFF00u) | ((v << 8) & 0xFF0000u) | (v << 24); }
 inline u64 bswap64(u64 v) { return (static_cast<u64>(bswap32(static_cast<u32>(v))) << 32) | bswap32(static_cast<u32>(v >> 32)); }
-inline u16 be16(u16 v) { return PS3_SPU_HOST_LE ? bswap16(v) : v; }
-inline u32 be32(u32 v) { return PS3_SPU_HOST_LE ? bswap32(v) : v; }
-inline u64 be64(u64 v) { return PS3_SPU_HOST_LE ? bswap64(v) : v; }
+#endif
+inline u16 be16(u16 v) { return bswap16(v); }
+inline u32 be32(u32 v) { return bswap32(v); }
+inline u64 be64(u64 v) { return bswap64(v); }
 
-struct Quad {
-  u8 b[16];
-  u32 w(int i) const { u32 v; std::memcpy(&v, b + 4 * i, 4); return be32(v); }
-  u16 h(int i) const { u16 v; std::memcpy(&v, b + 2 * i, 2); return be16(v); }
-  u64 d(int i) const { u64 v; std::memcpy(&v, b + 8 * i, 8); return be64(v); }
-  void set_w(int i, u32 v) { v = be32(v); std::memcpy(b + 4 * i, &v, 4); }
-  void set_h(int i, u16 v) { v = be16(v); std::memcpy(b + 2 * i, &v, 2); }
-  void set_d(int i, u64 v) { v = be64(v); std::memcpy(b + 8 * i, &v, 8); }
-  static Quad zero() { Quad q; std::memset(q.b, 0, 16); return q; }
-  static Quad from_words(u32 w0, u32 w1, u32 w2, u32 w3) { Quad q; q.set_w(0, w0); q.set_w(1, w1); q.set_w(2, w2); q.set_w(3, w3); return q; }
-  static Quad splat_w(u32 v) { return from_words(v, v, v, v); }
-  bool operator==(const Quad& o) const { return std::memcmp(b, o.b, 16) == 0; }
+struct alignas(16) Quad {
+  union {
+    u8 b_[16];
+    u16 h_[8];
+    u32 w_[4];
+    u64 d_[2];
+  };
+  u32 w(int i) const { return w_[3 - i]; }
+  u16 h(int i) const { return h_[7 - i]; }
+  u64 d(int i) const { return d_[1 - i]; }
+  u8 byte(int i) const { return b_[15 - i]; }
+  void set_w(int i, u32 v) { w_[3 - i] = v; }
+  void set_h(int i, u16 v) { h_[7 - i] = v; }
+  void set_d(int i, u64 v) { d_[1 - i] = v; }
+  void set_byte(int i, u8 v) { b_[15 - i] = v; }
+  // From / to 16 bytes in architectural order (byte 0 first), as local storage and main storage hold them.
+  static Quad from_bytes(const u8* p) { Quad q; for (int i = 0; i < 16; i++) q.b_[15 - i] = p[i]; return q; }
+  void to_bytes(u8* p) const { for (int i = 0; i < 16; i++) p[i] = b_[15 - i]; }
+  static Quad zero() { Quad q; q.d_[0] = q.d_[1] = 0; return q; }
+  static Quad from_words(u32 w0, u32 w1, u32 w2, u32 w3) { Quad q; q.w_[3] = w0; q.w_[2] = w1; q.w_[1] = w2; q.w_[0] = w3; return q; }
+  static Quad splat_w(u32 v) { Quad q; q.w_[0] = q.w_[1] = q.w_[2] = q.w_[3] = v; return q; }
+  bool operator==(const Quad& o) const { return d_[0] == o.d_[0] && d_[1] == o.d_[1]; }
   bool operator!=(const Quad& o) const { return !(*this == o); }
 };
 
@@ -108,6 +128,7 @@ enum class StopReason : u32 {
 };
 
 class Spu;
+struct DecodeCache;  // spu_decode.hpp
 
 // What the surrounding system provides to one SPU.
 class SpuEnv {
@@ -145,8 +166,20 @@ class Spu {
   // Local store helpers (big-endian, quadword wrap rules do not apply: plain byte access, address masked to 18 bits).
   u32 ls_r32(u32 a) const { u32 v; std::memcpy(&v, ls_.data() + (a & kLsMask), 4); return be32(v); }
   void ls_w32(u32 a, u32 v) { v = be32(v); std::memcpy(ls_.data() + (a & kLsMask), &v, 4); }
-  Quad ls_rq(u32 a) const { Quad q; std::memcpy(q.b, ls_.data() + (a & 0x3FFF0), 16); return q; }
-  void ls_wq(u32 a, const Quad& q) { std::memcpy(ls_.data() + (a & 0x3FFF0), q.b, 16); }
+  Quad ls_rq(u32 a) const {  // the 16 bytes of local storage are the big-endian register value: reverse them into the little-endian register
+    u64 lo, hi;
+    std::memcpy(&lo, ls_.data() + (a & 0x3FFF0), 8);
+    std::memcpy(&hi, ls_.data() + (a & 0x3FFF0) + 8, 8);
+    Quad q;
+    q.d_[0] = bswap64(hi);
+    q.d_[1] = bswap64(lo);
+    return q;
+  }
+  void ls_wq(u32 a, const Quad& q) {
+    const u64 lo = bswap64(q.d_[1]), hi = bswap64(q.d_[0]);
+    std::memcpy(ls_.data() + (a & 0x3FFF0), &lo, 8);
+    std::memcpy(ls_.data() + (a & 0x3FFF0) + 8, &hi, 8);
+  }
 
   // Executes until a stop condition or `max_insns` instructions (0 = unlimited).
   StopReason run(u64 max_insns = 0);
@@ -205,6 +238,7 @@ class Spu {
 
   SpuEnv* env_;
   std::vector<u8> ls_;
+  std::unique_ptr<DecodeCache> dc_;  // decoded instructions of the local store, filled by run() (each entry is checked against the word it came from)
   std::atomic<bool> stop_req_{false};
   u32 stop_code_ = 0;
   std::string fault_msg_;

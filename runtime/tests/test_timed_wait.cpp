@@ -10,14 +10,14 @@ using namespace ps3rt;
 using std::chrono::microseconds;
 
 int main() {
-  // the time handed to the OS: a whole number of milliseconds on Windows, as asked elsewhere; never less than asked, zero stays zero
+  // the time handed to the OS: a whole number of milliseconds, one more than needed, on Windows, as asked elsewhere; never less than asked, zero stays zero
   CHECK_EQ(host_wait_time(microseconds(0)).count(), 0);
 #if defined(_WIN32)
-  CHECK_EQ(host_wait_time(microseconds(1)).count(), 1000);
-  CHECK_EQ(host_wait_time(microseconds(500)).count(), 1000);
-  CHECK_EQ(host_wait_time(microseconds(1000)).count(), 1000);
-  CHECK_EQ(host_wait_time(microseconds(1001)).count(), 2000);
-  CHECK_EQ(host_wait_time(microseconds(2500)).count(), 3000);
+  CHECK_EQ(host_wait_time(microseconds(1)).count(), 2000);
+  CHECK_EQ(host_wait_time(microseconds(500)).count(), 2000);
+  CHECK_EQ(host_wait_time(microseconds(1000)).count(), 2000);  // exactly 1 ms is not safe either
+  CHECK_EQ(host_wait_time(microseconds(1001)).count(), 3000);
+  CHECK_EQ(host_wait_time(microseconds(2500)).count(), 4000);
 #else
   CHECK_EQ(host_wait_time(microseconds(500)).count(), 500);
   CHECK_EQ(host_wait_time(microseconds(1001)).count(), 1001);

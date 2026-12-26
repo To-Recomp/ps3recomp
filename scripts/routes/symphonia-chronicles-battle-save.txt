@@ -1,0 +1,40 @@
+# Tales of Symphonia Chronicles (PS3, USA and Europe): load the save made on the Memory Circle in Iselia (symphonia-chronicles-new-game-circle.txt) -> out of the village by the north
+# arch (a cutscene: a monster, Lloyd, Genis and Colette) -> the first two battles (the party fights on its own; CROSS closes the messages; the route asserts the battle HUD of
+# the first one) -> back to the Memory Circle (walks left-down at half tilt until the view is the one of a load on the circle) -> the game's own save there -> quit.
+# A battle lost or not fought leaves the run without the circle view: the walk back times out (exit code 3).
+# The launcher is left with CROSS, START skips its movie, the title opens with Load Game selected and CROSS loads the save.
+# Run: ps3-run <PS3_GAME> --headless --pad-clock flips --time-scale 4 --user-dir <dir> --script this-file --exit-after 1200
+include symphonia-chronicles-screens.txt
+autoshot shots/auto 5
+waitfor launch timeout 120
+tap CROSS 0.3 3 until !launch timeout 60
+wait 30
+press START 0.3
+waitfor title63,title66,title69,title72,title75,title78,title81 timeout 120
+mark title
+wait 1
+tap CROSS 0.3 3 until jloaded timeout 120
+mark loaded
+shot shots/01-loaded.png
+wait 2
+stick 255 128 3
+stick 255 60 4
+mark monster
+shot shots/02-monster.png
+tap CROSS 0.3 2 until flash timeout 90
+waitfor battle timeout 30
+mark battle1
+shot shots/03-battle.png
+# the messages of the fights and the cutscene between the two need CROSS; the second battle ends well before this is over
+tap CROSS 0.3 2 for 100
+mark after
+shot shots/04-after-battles.png
+# half tilt: the circle is small and the view must match on two polls in a row
+walk 68 150 until jloaded timeout 150
+mark circle
+shot shots/05-memory-circle.png
+tap CROSS 0.3 2 for 4
+wait 6
+mark saved
+shot shots/06-saved.png
+quit

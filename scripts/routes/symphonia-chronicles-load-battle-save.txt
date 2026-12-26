@@ -1,10 +1,10 @@
 # Tales of Symphonia Chronicles (PS3, NPEB01389): launcher -> title -> Load Game (a save made at the Memory Circle in Iselia) -> out of the
 # village to the field -> first field battle -> save from the field menu (System > Save) -> quit. Windows and Linux alike.
 #
-# Needs user data that holds a save of the game at the Memory Circle (see symphonia-chronicles-new-game-classroom.txt for the start of the game);
-# the title menu opens with Load Game selected when a save exists. Follows the screen, so a slower machine only waits longer; at --time-scale 1 or 4.
+# Needs user data that holds the save of the game at the Memory Circle after the first two battles (symphonia-chronicles-new-game-circle.txt, then
+# symphonia-chronicles-battle-save.txt); the title menu opens with Load Game selected when a save exists. Follows the screen, so a slower machine only waits longer; at --time-scale 1 or 4.
 # Where the battle happens depends on the game's own random numbers: the field patrol walks a square (down, right, up, left) until the white
-# flash that opens the battle. The result is read from the screenshots (shots/), not asserted by the script.
+# flash that opens the battle. The route asserts the battle (its HUD shows) and the menu after it (a lost battle or a stuck game has no field menu); the screenshots (shots/) show the rest.
 # The second half is symphonia-chronicles-reload-check.txt: run it afterwards on the same user data.
 # Run: ps3-run <PS3_GAME> --headless --pad-clock flips --time-scale 4 --user-dir <dir> --script this-file --exit-after 1200
 include symphonia-chronicles-screens.txt
@@ -21,7 +21,7 @@ mark title
 shot shots/01-title.png
 wait 1
 # CROSS loads the save at once (cellSaveData auto-selects the one NPEB01389_000); more presses would open the save menu at the circle
-tap CROSS 0.3 3 until circle,circlew timeout 60
+tap CROSS 0.3 3 until jloaded timeout 60
 mark loaded
 wait 1
 shot shots/02-loaded.png
@@ -35,6 +35,7 @@ wait 4
 mark field
 shot shots/03-field.png
 patrol 3 128 255 255 128 128 0 0 128 until flash timeout 240
+waitfor battle timeout 30
 mark battle
 tap CROSS 0.3 2 for 12
 shot shots/04-battle.png
@@ -47,7 +48,7 @@ mark after
 wait 3
 shot shots/05-after-battle.png
 press TRIANGLE 0.3
-wait 3
+waitfor menu timeout 20
 shot shots/06-menu.png
 press RIGHT 0.2
 wait 1

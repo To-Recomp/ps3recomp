@@ -136,7 +136,15 @@ bool include_file(const std::string& name, const std::string& dir, int depth, Sc
 }
 }  // namespace
 
-bool parse_script(const std::string& text, Script& out, std::string& err, const std::string& dir) { return parse_text(text, dir, 0, out, err); }
+bool parse_script(const std::string& text, Script& out, std::string& err, const std::string& dir) {
+  out.open_retries.clear();
+  if (!parse_text(text, dir, 0, out, err)) return false;
+  if (!out.open_retries.empty()) {
+    err = "line " + std::to_string(out.steps[out.open_retries.back()].line) + ": retry without endretry";
+    return false;
+  }
+  return true;
+}
 
 namespace {
 bool parse_text(const std::string& text, const std::string& dir, int depth, Script& out, std::string& err) {
@@ -220,6 +228,24 @@ bool parse_text(const std::string& text, const std::string& dir, int depth, Scri
       st.kind = Step::WaitFor;
       if (!parse_condition(ss, out, st.cond, why)) ok = false;
       else if (!(ss >> kw >> st.timeout) || kw != "timeout") why = "waitfor SCREEN timeout SEC", ok = false;
+    } else if (cmd == "retry") {
+      std::string kw;
+      st.kind = Step::Retry;
+      if (!(ss >> st.attempts >> kw) || kw != "until" || st.attempts < 1) why = "retry N until SCREEN timeout SEC (N >= 1)", ok = false;
+      else if (!parse_condition(ss, out, st.cond, why)) ok = false;
+      else if (!(ss >> kw >> st.timeout) || kw != "timeout") why = "retry ... timeout SEC is required", ok = false;
+      else out.open_retries.push_back(out.steps.size());
+    } else if (cmd == "endretry") {
+      st.kind = Step::EndRetry;
+      if (out.open_retries.empty()) why = "endretry without retry", ok = false;
+      else {
+        st.match = out.open_retries.back();
+        out.open_retries.pop_back();
+        out.steps[st.match].match = out.steps.size();
+        st.cond = out.steps[st.match].cond;
+        st.timeout = out.steps[st.match].timeout;
+        st.attempts = out.steps[st.match].attempts;
+      }
     } else if (cmd == "poke") {
       std::string a, v;
       st.kind = Step::Poke;

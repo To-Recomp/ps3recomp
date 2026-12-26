@@ -533,9 +533,33 @@ int ps3rt_run_main(int argc, char** argv) {
         std::fflush(stderr);
         std::_Exit(3);
       };
-      for (const route::Step& st : route_script.steps) {
+      std::vector<int> passes(route_script.steps.size(), 0);
+      for (size_t si = 0; si < route_script.steps.size(); ++si) {
+        const route::Step& st = route_script.steps[si];
         if (done) return;
         switch (st.kind) {
+          case route::Step::Retry: passes[si] = 0; break;
+          case route::Step::EndRetry: {
+            // the block ran: the screen must show (two polls in a row, as for waitfor) within `timeout`, else the block runs again
+            const double deadline = now() + st.timeout;
+            int streak = 0;
+            while (!done && streak < 2 && now() < deadline) {
+              route::Signature sig;
+              streak = frame_sig(sig) && st.cond.holds(route_script.sigs, sig) ? streak + 1 : 0;
+              if (streak < 2) until(now() + 0.1);
+            }
+            if (streak >= 2 || done) break;
+            if (++passes[st.match] >= st.attempts) {
+              std::fprintf(stderr, "[route] TIMEOUT line %d: the screen was not reached after %d passes of the block (now %.1f s)\n", route_script.steps[st.match].line, st.attempts,
+                           now());
+              std::fflush(stderr);
+              std::_Exit(3);
+            }
+            std::fprintf(stderr, "[route] %.1f s retry: pass %d of %d did not reach the screen (line %d)\n", now(), passes[st.match], st.attempts,
+                         route_script.steps[st.match].line);
+            si = st.match;  // the loop increment moves on to the first step of the block
+            break;
+          }
           case route::Step::At: until(st.seconds); break;
           case route::Step::Wait: until(now() + st.seconds); break;
           case route::Step::Press: hold(st.digital1, st.digital2, st.seconds); break;

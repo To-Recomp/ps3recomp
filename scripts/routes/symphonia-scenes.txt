@@ -1,0 +1,21 @@
+# Screens of the village scenes and field battles that are the same picture in every region of Tales of Symphonia (the Chronicles' Symphonia on the USA and Europe discs, the Japanese
+# Unisonant Pack's), shared with `include` by symphonia-chronicles-screens.txt and symphonia-unisonant-jpn-screens.txt. Made with `mark` on Linux, --time-scale 4.
+# `corr0..2`: the school corridor (the hole in the classroom wall leads to it), made at three positions of Lloyd.
+sig corr0 9 46624548544e2e3b5378504054532e3863756a4c564b2e326a6f6d67594e2e506a676f9072522e3e5f57627c815b2c51483b4a5354462e4c212b555d4923212b
+sig corr1 9 6b4b434d522c3e4981594942542d354b7b6c5e49502d2c4e73687259522d566e6e5b8b845a2d46485c577881692c635b39485354472d555d32575e4023212f34
+sig corr2 9 6b4b434d512c3e4982594942532d354b7b6c5d484e2d2c4e7368725d632d566e6e5b8b7f5b2d46485c577876602c635b394854584e2d555d32575e4328212f34
+# `jlimit`: the village view when Lloyd has walked right past the Memory Circle (the camera stops there); `jprompt`: the "circle: save" bar at the bottom right
+# (compared in that corner only) that shows when Lloyd stands on the Memory Circle; `jloaded`: the view of a game loaded from a save made on the circle
+# (Lloyd on the circle with the bar).
+sig jlimit 6 937b636462456c4c516c6b71694257495d707e9372595f497dadac91565571689e9eaf7d565d6954928ba794978766548f7a838b8ca1a08c7277848182848184
+sig jprompt 6 55aeaea486557a905a61608474658580565954526c718b656357645f809094798b705986b9ac9f6cb0ae9ba0a6ada167aba3a6b2b1af8a77afb1acada3797094 6 6 8 8
+sig jloaded 8 55aeaea486557a905a61608474658580565954526c718b656357645f809094798b705986b9ac9f6cb0ae9ba0a6ada167aba3a6b2b1af8a77afb1acada3797094
+# the white screen that opens a field battle (the same one as on the Chronicles discs)
+sig flash 15 f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5
+# `party`: the classroom after the scene with Genis and Colette (Lloyd stands free, "It'll Be Fine" at the bottom left); `village`: Iselia in front of Lloyd's house, free to walk, after the talk with Frank, Genis and Colette.
+sig party 8 464330383d42494852482e3f4f364757735c3043562d476c6a6d3b4d5b5f666d609144535249596e7081437e735963785355344a5f5e56554929222f353a3f40
+sig village 8 614e4b5b5e798b8a5c5960575553505a8983686058605a698ba2aea78f7b6cb0a5a5a9a9aab1abaf988d8d959eaeb2ac73857d7d7b9cb0967b78787b788dafa7
+# `battle`: the party's portraits and HP bars at the bottom left of a field battle (compared in that corner only, whatever the field behind it)
+sig battle 9 747f79616b6460597c8b8c9776545d618f929c9d8b857b80868488918ca19d968d9a9b8d98aaa18d9c9e91847f908f8797949a98a39e9f9d9e9a95908f8f989e 0 6 4 8
+# `menu`: the field menu (TRIANGLE): party panel and, at the right, gald / time / encounters / combo (compared on that part only)
+sig menu 8 303d3d414142464a2a4035373941424b2f3e3235393a3435397539393f3c362e3d6b3a393a3e383b3b7234383736303d52524d554444325160605e5f5e585560 3 0 8 5

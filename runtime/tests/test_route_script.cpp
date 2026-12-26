@@ -88,6 +88,21 @@ int main() {
   CHECK(!parse_script("tap CROSS 0.3 2 for 0\n", fx, err));
   CHECK(!parse_script("tap CROSS 0.5 0.5 for 9\n", fx, err));
 
+  // retry ... endretry: the block's steps are run again until the screen shows; blocks nest, each endretry knows its retry and the reverse
+  Script rt;
+  CHECK(parse_script("sig white 3 " + w + "\nretry 3 until white timeout 20\nstick 0 128 5\nretry 2 until !white timeout 4\npress CROSS 0.1\nendretry\nendretry\nquit\n", rt, err));
+  CHECK(rt.steps.size() == 7 && rt.steps[0].kind == Step::Retry && rt.steps[0].attempts == 3 && rt.steps[0].timeout == 20 && rt.steps[0].match == 5);
+  CHECK(rt.steps[2].kind == Step::Retry && rt.steps[2].match == 4 && rt.steps[4].kind == Step::EndRetry && rt.steps[4].match == 2 && rt.steps[4].attempts == 2 &&
+        rt.steps[4].timeout == 4 && rt.steps[4].cond.negate);
+  CHECK(rt.steps[5].kind == Step::EndRetry && rt.steps[5].match == 0 && rt.steps[5].attempts == 3 && rt.steps[5].cond.names[0] == "white" && rt.open_retries.empty());
+  CHECK(!parse_script("sig white 3 " + w + "\nretry 3 until white timeout 20\npress CROSS 0.1\n", rt, err) && err.find("line 2") != std::string::npos &&
+        err.find("endretry") != std::string::npos);
+  CHECK(!parse_script("endretry\n", rt, err) && err.find("line 1") != std::string::npos);
+  CHECK(!parse_script("sig white 3 " + w + "\nretry 0 until white timeout 20\nendretry\n", rt, err));
+  CHECK(!parse_script("sig white 3 " + w + "\nretry 2 until white\nendretry\n", rt, err));
+  // a parse that fails leaves no open block behind for the next script parsed into the same object
+  CHECK(parse_script("sig white 3 " + w + "\nwait 1\n", rt, err) && rt.open_retries.empty());
+
   // tolerance 3 around white: a frame 2 off every cell is at distance 2 and matches, one 4 off is at distance 4 and does not
   Script one;
   CHECK(parse_script("sig white 3 " + w + "\nwaitfor white timeout 1\nwaitfor !white timeout 1\n", one, err));

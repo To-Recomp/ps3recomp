@@ -22,6 +22,9 @@
 //   shot FILE                                 screenshot
 //   mark TAG                                  log the signature of the current frame, with the wall-clock time and the frames presented so far
 //                                             (frames per wall-clock second between two marks is the speed of the scene between them)
+//   retry N until [!]A[,B..] timeout SEC      the steps up to the matching `endretry` are run; then the screen must show within SEC, else the block runs again, N times at most
+//   endretry                                  (a walk that has to end at a scene, with the scene as the check: a step list repeated until the game is where the route expects it;
+//                                             the last pass failing ends the run with exit code 3). Blocks nest
 //   include FILE                              parse FILE here (relative to this script's folder): the screens of a game or region in one file shared by its routes
 //   quit                                      end the run (exit code 0)
 //   autoshot PREFIX EVERY                     from now on, a screenshot PREFIX_<time>.png every EVERY seconds (EVERY 0: stop)
@@ -67,7 +70,7 @@ struct Condition {
 };
 
 struct Step {
-  enum Kind { At, Wait, Press, Stick, Walk, Patrol, Tap, WaitFor, Poke, Shot, Mark, AutoShot, Quit } kind = At;
+  enum Kind { At, Wait, Press, Stick, Walk, Patrol, Tap, WaitFor, Poke, Shot, Mark, AutoShot, Retry, EndRetry, Quit } kind = At;
   int line = 0;
   double seconds = 0;          // at / wait time; press / stick / tap hold
   double every = 0, timeout = 0;
@@ -77,12 +80,15 @@ struct Step {
   std::vector<std::pair<u8, u8>> path;  // patrol: the stick positions in turn, each held for `every`
   Condition cond;
   u32 addr = 0, val = 0, size = 4;
+  int attempts = 0;            // retry: passes of the block at most
+  size_t match = 0;            // retry: index of its endretry step; endretry: index of its retry step
   std::string text;            // shot file, mark tag
 };
 
 struct Script {
   std::map<std::string, NamedSignature> sigs;
   std::vector<Step> steps;
+  std::vector<size_t> open_retries;  // parser state: retry steps without their endretry yet
 };
 
 bool button_mask(const std::string& name, u8& digital1, u8& digital2);

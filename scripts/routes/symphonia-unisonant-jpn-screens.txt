@@ -1,0 +1,18 @@
+# Screens of Tales of Symphonia (PS3, Japan: the Unisonant Pack's Symphonia, title id BLJS10231). Made with `mark` on Linux, `--time-scale 4`.
+# `dlg` is the controller-vibration question that follows START on the title (the game has no launcher: the opening movie, then the title); `school` is the
+# classroom where Lloyd can first be moved (the same picture as in the Chronicles, which this game's scene is a port of).
+# The game confirms with CIRCLE on a Japanese console, which ps3-run reports to a Japanese title id (--enter-button overrides).
+sig dlg 4 00000409090400000000132f311b000000000000001d000000000000031d000000000000021e1000000000000013070000000011111700000000000303060000
+sig school 8 323a43464c4c7952424d3e3d5f67955541553c3376898c5250597f7872919e5669646d6f84758654857c607274b0664a525a585965615746484c4b4c49524f41
+# `corr0..2`: the school corridor (the hole in the classroom wall leads to it), made at three positions of Lloyd.
+sig corr0 9 46624548544e2e3b5378504054532e3863756a4c564b2e326a6f6d67594e2e506a676f9072522e3e5f57627c815b2c51483b4a5354462e4c212b555d4923212b
+sig corr1 9 6b4b434d522c3e4981594942542d354b7b6c5e49502d2c4e73687259522d566e6e5b8b845a2d46485c577881692c635b39485354472d555d32575e4023212f34
+sig corr2 9 6b4b434d512c3e4982594942532d354b7b6c5d484e2d2c4e7368725d632d566e6e5b8b7f5b2d46485c577876602c635b394854584e2d555d32575e4328212f34
+# `jlimit`: the village view when Lloyd has walked right past the Memory Circle (the camera stops there); `jprompt`: the "circle: save" bar at the bottom right
+# (compared in that corner only) that shows when Lloyd stands on the Memory Circle; `jloaded`: the view of a game loaded from a save made on the circle
+# (Lloyd on the circle with the bar).
+sig jlimit 6 937b636462456c4c516c6b71694257495d707e9372595f497dadac91565571689e9eaf7d565d6954928ba794978766548f7a838b8ca1a08c7277848182848184
+sig jprompt 6 55aeaea486557a905a61608474658580565954526c718b656357645f809094798b705986b9ac9f6cb0ae9ba0a6ada167aba3a6b2b1af8a77afb1acada3797094 6 6 8 8
+sig jloaded 8 55aeaea486557a905a61608474658580565954526c718b656357645f809094798b705986b9ac9f6cb0ae9ba0a6ada167aba3a6b2b1af8a77afb1acada3797094
+# the white screen that opens a field battle (the same one as on the Chronicles discs)
+sig flash 15 f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5

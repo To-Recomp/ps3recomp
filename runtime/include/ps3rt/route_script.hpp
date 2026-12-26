@@ -22,6 +22,7 @@
 //   shot FILE                                 screenshot
 //   mark TAG                                  log the signature of the current frame, with the wall-clock time and the frames presented so far
 //                                             (frames per wall-clock second between two marks is the speed of the scene between them)
+//   include FILE                              parse FILE here (relative to this script's folder): the screens of a game or region in one file shared by its routes
 //   quit                                      end the run (exit code 0)
 //   autoshot PREFIX EVERY                     from now on, a screenshot PREFIX_<time>.png every EVERY seconds (EVERY 0: stop)
 // A condition holds only when it is seen on two consecutive polls. A timeout ends the run with exit code 3.
@@ -86,6 +87,7 @@ struct Script {
 
 bool button_mask(const std::string& name, u8& digital1, u8& digital2);
 // Parses a script; on failure `err` is "line N: why".
-bool parse_script(const std::string& text, Script& out, std::string& err);
+// `include FILE` lines read FILE (relative to `dir`, the folder of the script) in place: a game's signatures live in one file shared by its routes.
+bool parse_script(const std::string& text, Script& out, std::string& err, const std::string& dir = std::string());
 
 }  // namespace ps3rt::route

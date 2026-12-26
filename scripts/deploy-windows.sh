@@ -11,7 +11,8 @@
 #   --dest D       folder on the Windows machine, relative to the user's home (default ps3win). Not C:\...: rsync would read that as a host name.
 #   --label NAME   a word in the log folder's name (default windows)
 #   --minutes N    the run is ended after N minutes whatever the game does (default 10; 0: no limit)
-#   --script FILE  a test script (ps3-run --script): sent to <dest>/scripts/ and passed as `--script {HOME}\scripts\<name>`
+#   --script FILE  a test script (ps3-run --script): the folder it is in (the files it `include`s are next to it) is sent to <dest>/scripts/ and the script is
+#                  passed as `--script {HOME}\scripts\<name>`
 #   --fresh-user   delete the user data (saves) on the Windows machine before the run
 #   --no-send      only run: what is on the machine is already what to run
 #   --no-start     only send
@@ -60,7 +61,7 @@ fi
 tmp="$(mktemp)"; trap 'rm -f "$tmp"' EXIT
 if [ -n "$script" ]; then
   [ -f "$script" ] || { echo "no script $script" >&2; exit 2; }
-  rsync_retry -az "$script" "$host:$dest/scripts/"
+  rsync_retry -az --include="*.txt" --exclude="*" "$(dirname "$script")/" "$host:$dest/scripts/"
   printf '%s\n' "--script" "{HOME}\\scripts\\$(basename "$script")" >> "$tmp"
 fi
 printf '%s\n' "${args[@]+"${args[@]}"}" >> "$tmp"

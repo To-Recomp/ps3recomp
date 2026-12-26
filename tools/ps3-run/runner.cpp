@@ -65,7 +65,8 @@ void usage() {
                "  --watch ADDR[:LEN]  report every guest read/write of the range with the guest call stack (repeatable; page protection)\n"
                "  --trace-syscalls    log every lv2 syscall and its result\n"
                "  --nids <file>       name list for log output (default: config/nids.txt of the source tree when present)\n"
-               "  --lang <n>          CELL_SYSUTIL_LANG_* value reported to the game (default 1, English US)\n"
+               "  --lang <n>          CELL_SYSUTIL_LANG_* value reported to the game (default: Japanese for a Japanese title id, else 1, English US)\n"
+               "  --enter-button <n>  0 circle, 1 cross confirms in the game (default: circle for a Japanese title id, else cross)\n"
                "  --audio-wav FILE    record what the audio mixer delivers (32-bit float stereo 48 kHz WAV) and print peak/RMS/non-silent seconds at the end;\n"
                "                      works with --headless\n"
                "  --audio-stats       print the audio numbers (peak, RMS, seconds above -60 dBFS) at the end and every 30 s\n"
@@ -168,7 +169,8 @@ bool load_script(const std::string& path, route::Script& script) {
   std::stringstream text;
   text << in.rdbuf();
   std::string err;
-  if (!route::parse_script(text.str(), script, err)) {
+  const size_t slash = path.find_last_of("/\\");
+  if (!route::parse_script(text.str(), script, err, slash == std::string::npos ? std::string() : path.substr(0, slash))) {
     std::fprintf(stderr, "ps3-run: %s: %s\n", path.c_str(), err.c_str());
     return false;
   }
@@ -283,6 +285,7 @@ int ps3rt_run_main(int argc, char** argv) {
     else if (a == "--trace-syscalls") cfg.trace_syscalls = true;
     else if (a == "--nids") cfg.nids_file = need("--nids");
     else if (a == "--lang") cfg.language = std::atoi(need("--lang"));
+    else if (a == "--enter-button") cfg.enter_button = std::atoi(need("--enter-button"));
     else if (a == "--audio-wav") { audio_wav = need("--audio-wav"); audio_stats = true; }
     else if (a == "--audio-stats") audio_stats = true;
     else if (a == "--stats") stats = cfg.crash_report = true;

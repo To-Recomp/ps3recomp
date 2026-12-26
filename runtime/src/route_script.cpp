@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstdlib>
+#include <fstream>
 #include <sstream>
 
 namespace ps3rt::route {
@@ -107,7 +108,38 @@ bool parse_condition(std::istringstream& ss, const Script& sc, Condition& c, std
 }
 }  // namespace
 
-bool parse_script(const std::string& text, Script& out, std::string& err) {
+namespace {
+bool parse_text(const std::string& text, const std::string& dir, int depth, Script& out, std::string& err);
+
+// include FILE: the file's signatures and steps are parsed in place; FILE is relative to the folder of the including script
+bool include_file(const std::string& name, const std::string& dir, int depth, Script& out, std::string& why) {
+  if (depth >= 4) {
+    why = "include nested more than 4 deep";
+    return false;
+  }
+  const bool absolute = name[0] == '/' || name[0] == '\\' || name.find(':') != std::string::npos;
+  const std::string path = dir.empty() || absolute ? name : dir + "/" + name;
+  std::ifstream f(path);
+  if (!f) {
+    why = "cannot read " + path;
+    return false;
+  }
+  std::stringstream text;
+  text << f.rdbuf();
+  const size_t slash = path.find_last_of("/\\");
+  std::string err;
+  if (!parse_text(text.str(), slash == std::string::npos ? std::string() : path.substr(0, slash), depth + 1, out, err)) {
+    why = name + ": " + err;
+    return false;
+  }
+  return true;
+}
+}  // namespace
+
+bool parse_script(const std::string& text, Script& out, std::string& err, const std::string& dir) { return parse_text(text, dir, 0, out, err); }
+
+namespace {
+bool parse_text(const std::string& text, const std::string& dir, int depth, Script& out, std::string& err) {
   std::istringstream in(text);
   std::string line;
   int ln = 0;
@@ -122,7 +154,12 @@ bool parse_script(const std::string& text, Script& out, std::string& err) {
     Step st;
     st.line = ln;
     bool ok = true;
-    if (cmd == "sig") {
+    if (cmd == "include") {
+      std::string name;
+      if (!(ss >> name)) why = "include FILE", ok = false;
+      else if (!include_file(name, dir, depth, out, why)) ok = false;
+      else continue;
+    } else if (cmd == "sig") {
       std::string name, hex;
       NamedSignature ns;
       if (!(ss >> name >> ns.tolerance >> hex) || !parse_signature_hex(hex, ns.sig)) why = "sig NAME TOL HEX128 [X0 Y0 X1 Y1] (128 hex digits)", ok = false;
@@ -212,5 +249,6 @@ bool parse_script(const std::string& text, Script& out, std::string& err) {
   }
   return true;
 }
+}  // namespace
 
 }  // namespace ps3rt::route

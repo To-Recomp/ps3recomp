@@ -7,6 +7,22 @@
 
 namespace ps3rt {
 
+// the region letter of the title id (BL<R>S, BC<R>S, NP<R>B...) says which console the title was sold for; a game checks it against its own region
+s32 license_area_of(const std::string& title_id) {
+  if (title_id.size() < 3) return 0;
+  switch (title_id[2]) {
+    case 'U': return 1;
+    case 'E': return 2;
+    case 'A': case 'H': return 3;
+    case 'K': return 4;
+    default: return 0;
+  }
+}
+
+// A Japanese console boots in Japanese and confirms with circle; the other regions in English with cross. Only a known J title id selects Japan.
+s32 Runtime::system_language() const { return cfg.language >= 0 ? cfg.language : (title_id_.size() >= 3 && title_id_[2] == 'J' ? 0 : 1); }
+s32 Runtime::enter_button_assign() const { return cfg.enter_button >= 0 ? cfg.enter_button : (title_id_.size() >= 3 && title_id_[2] == 'J' ? 0 : 1); }
+
 void sysutil_post_event(Runtime& r, u64 status, u64 param) {
   auto& s = r.libs->sysutil;
   std::lock_guard<std::mutex> lk(s.m);
@@ -74,8 +90,8 @@ u64 cellSysutilGetSystemParamInt(Args& a) {
   Runtime& r = RT();
   s32 v;
   switch (a.u32_(0)) {
-    case 0x0111: v = r.cfg.language; break;                       // LANG
-    case 0x0112: v = 1; break;                                    // ENTER_BUTTON_ASSIGN: cross
+    case 0x0111: v = r.system_language(); break;                       // LANG
+    case 0x0112: v = r.enter_button_assign(); break;              // ENTER_BUTTON_ASSIGN
     case 0x0114: v = 2; break;                                    // DATE_FORMAT: MMDDYYYY
     case 0x0115: v = 1; break;                                    // TIME_FORMAT: 24 h
     case 0x0116: {                                                // TIMEZONE: minutes east of UTC
@@ -94,7 +110,7 @@ u64 cellSysutilGetSystemParamInt(Args& a) {
     }
     case 0x0117: v = 0; break;                                    // SUMMERTIME
     case 0x0121: v = 0; break;                                    // GAME_PARENTAL_LEVEL: off
-    case 0x0122: v = 0; break;                                    // LICENSE_AREA
+    case 0x0122: v = license_area_of(r.game_title_id()); break;   // LICENSE_AREA: from the title id
     case 0x0123: v = 0; break;                                    // PARENTAL_LEVEL0_RESTRICT
     case 0x0141: v = 0; break;                                    // CURRENT_USER_HAS_NP_ACCOUNT: not signed in
     case 0x0151: v = 0; break;                                    // CAMERA_PLFREQ

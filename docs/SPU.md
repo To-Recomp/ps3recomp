@@ -124,10 +124,17 @@ the scalar SPU arithmetic (`spu_test_float_host` compares the two).
 Why: the Sofdec movies are decoded by these images. Interpreted, the opening narration ran at about a third of real time: two thirds
 of the audio blocks were silent (chopped sound). Translated, on the same Linux run at real speed, 1 to 7 % are: it plays at full speed.
 
+A movie needs more than translation on an older processor. On an i7-6700K under Windows the first translation still played it at under
+half speed (26 frame waits of the game per second instead of 58). What brought it to real time, each measured on that run:
+the SPU blocks compiled for AVX2 (`PS3RT_SPU_AVX2`, on by default in the generated project; configure with `-DPS3RT_SPU_AVX2=OFF` for a
+processor older than Haswell, which otherwise drops the blocks and interprets); `shufb` and the float conversions forced inline and no
+`std::ldexp` call (clang left them as library calls); a lock free page table for the mapping check of every DMA transfer; game threads
+that poll with a short sleep no longer spinning a whole processor on Windows.
+
 ## 6. Open issues, in order of importance
 
 1. **cellSpursJq beyond the CRI jobs**: only jobs with a plain descriptor were seen; job lists, sync/flush pushes, job semaphores and `eaHigherPriorityJob` style dependencies are not implemented (those functions are not imported by the game).
 2. **`CellSpursQueue`** (SubTaskSkin / SubTaskAnimation work queues): the PPU push is implemented against the layout the SPU pop code reads (found by running the game's pop functions on hand built queues; field list in `libs_spurs.cpp`, `+0` pop counter, `+4` push counter, `+8` size, `+0xC` depth, `+0x10` buffer, `+0x18` event port, `+0x1C` direction, `+0x20` waiting popper list, `+0x60` taskset). Not done: PPU pop, TryPush as separate entry, waking SPU tasks waiting for space (only the PPU-side blocking push polls), and the SPU side push (the images contain none). A blocked SPU popper is woken from the first id of its list; the lists are verified only by the SPU code that registers there.
-3. **Performance**: see "Translated blocks". Looking up a block (word comparison) is about 10 % of the SPU threads' time; chaining blocks is the next step if a scene needs it.
+3. **Performance**: see "Translated blocks". Looking up a block (word comparison) is about 16 % of the SPU threads' time; chaining blocks, or tracking writes to the local store instead of comparing, is the next step if a scene needs it.
 4. The font-loading abort of the previous run no longer occurs (fixed in the front end); the run now stays up for 150 s with about 60 frames per second of flips.
 5. `sys_spu_initialize` is PsRuntime's. SPURS kernel threads poll with a 1 ms wait besides `wake()`.

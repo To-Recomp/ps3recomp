@@ -57,9 +57,9 @@ inline Quad rotl128(const Quad& a, unsigned n) {  // n 0..127
 inline void shl_bits(Quad& q, unsigned n) { q = shl128(q, n); }
 inline void rot_bits(Quad& q, unsigned n) { q = rotl128(q, n); }
 inline void shr_bits(Quad& q, unsigned n) { q = shr128(q, n); }
-inline Quad shl_bytes(const Quad& a, unsigned n) { return shl128(a, n * 8); }   // n 0..31
+PS3RT_SPU_FP_INLINE Quad shl_bytes(const Quad& a, unsigned n) { return shl128(a, n * 8); }   // n 0..31
 inline Quad rot_bytes(const Quad& a, unsigned n) { return rotl128(a, n * 8); }  // n 0..15
-inline Quad shr_bytes(const Quad& a, unsigned n) { return shr128(a, n * 8); }   // logical, n 0..31
+PS3RT_SPU_FP_INLINE Quad shr_bytes(const Quad& a, unsigned n) { return shr128(a, n * 8); }   // logical, n 0..31
 
 inline Quad ld_q(const u8* ls, u32 la) {
   u64 lo, hi;
@@ -95,7 +95,12 @@ inline Quad shufb_scalar(const Quad& A, const Quad& B, const Quad& C) {
 #if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__))
 #define PS3RT_SHUFB_SSSE3 1
 // Same selection with two pshufb: the index (c ^ 15) & 31 picks from ra (bit 4 clear) or rb, the constants come from the top three bits of c.
-__attribute__((target("ssse3"))) inline Quad shufb_ssse3(const Quad& A, const Quad& B, const Quad& C) {
+#if defined(__SSSE3__)
+PS3RT_SPU_FP_INLINE  // the translated blocks: clang leaves it a call without this
+#else
+__attribute__((target("ssse3"))) inline
+#endif
+Quad shufb_ssse3(const Quad& A, const Quad& B, const Quad& C) {
   const __m128i a = _mm_load_si128(reinterpret_cast<const __m128i*>(A.b_));
   const __m128i b = _mm_load_si128(reinterpret_cast<const __m128i*>(B.b_));
   const __m128i c = _mm_load_si128(reinterpret_cast<const __m128i*>(C.b_));
@@ -113,17 +118,24 @@ __attribute__((target("ssse3"))) inline Quad shufb_ssse3(const Quad& A, const Qu
   _mm_store_si128(reinterpret_cast<__m128i*>(o.b_), res);
   return o;
 }
+#if !defined(__SSSE3__)
 inline bool have_ssse3() {
   static const bool v = __builtin_cpu_supports("ssse3");
   return v;
 }
 #endif
+#endif
 
-inline Quad shufb(const Quad& A, const Quad& B, const Quad& C) {
+// Forced inline: clang (the Windows build) otherwise calls it, and the movie decoders execute it all the time.
+PS3RT_SPU_FP_INLINE Quad shufb(const Quad& A, const Quad& B, const Quad& C) {
+#if defined(__SSSE3__)
+  return shufb_ssse3(A, B, C);  // the translated blocks are compiled for it
+#else
 #ifdef PS3RT_SHUFB_SSSE3
   if (PS3RT_SPU_LIKELY(have_ssse3())) return shufb_ssse3(A, B, C);
 #endif
   return shufb_scalar(A, B, C);
+#endif
 }
 
 inline u32 clz32(u32 v) {

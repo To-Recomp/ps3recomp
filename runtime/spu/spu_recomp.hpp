@@ -16,8 +16,9 @@ struct Block {
   Block* next;       // other images with a block at the same address (set by register_blocks)
 };
 
-// Adds `n` blocks (they must stay alive). Not thread safe: call before any SPU runs.
-void register_blocks(Block* blocks, std::size_t n);
+// Adds `n` blocks (they must stay alive). Not thread safe: call before any SPU runs. Blocks compiled for AVX2 (`avx2`) are dropped on a
+// processor without it: their code then runs on the interpreter.
+void register_blocks(Block* blocks, std::size_t n, bool avx2 = false);
 // The registered block at `pc` whose words match the local store, or null.
 const Block* find_block(u32 pc, const u8* ls);
 // False when PS3RT_SPU_INTERP=1: everything runs on the interpreter (to compare the two).

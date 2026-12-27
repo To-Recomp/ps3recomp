@@ -213,7 +213,8 @@ std::vector<std::string> write_spu_sources(const std::string& out_dir, const std
             std::snprintf(buf, sizeof buf, "  {0x%05Xu, %zuu, w%zu, b%zu, nullptr},\n", b.addr, b.words.size(), i, i);
             table += buf;
         }
-        std::snprintf(buf, sizeof buf, "}  // namespace\n\nvoid ps3gen_spu_reg_%zu() { ps3rt::spu::register_blocks(kBlocks, %zuu); }\n", file, count);
+        std::snprintf(buf, sizeof buf, "}  // namespace\n\n#if defined(__AVX2__)\n#define PS3GEN_SPU_AVX2 true\n#else\n#define PS3GEN_SPU_AVX2 false\n#endif\n"
+                      "void ps3gen_spu_reg_%zu() { ps3rt::spu::register_blocks(kBlocks, %zuu, PS3GEN_SPU_AVX2); }\n", file, count);
         text += table + "};\n" + buf;
         std::snprintf(buf, sizeof buf, "SPU_%zu", file);
         names.push_back(buf);

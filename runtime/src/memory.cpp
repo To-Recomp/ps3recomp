@@ -101,7 +101,7 @@ u32 RangeAllocator::free_bytes() const {
 
 // ---- Memory ----
 
-Memory::Memory() {
+Memory::Memory() : pages_(std::make_unique<std::atomic<u64>[]>(kSize / kPage / 64)) {
 #if defined(_WIN32)
   base_ = static_cast<u8*>(VirtualAlloc(nullptr, kSize, MEM_RESERVE, PAGE_NOACCESS));
 #else
@@ -152,6 +152,7 @@ bool Memory::map(ea_t addr, u32 size) {
   }
   while (lo != mapped_.end() && lo->first <= ne) { ne = std::max<u64>(ne, lo->second); lo = mapped_.erase(lo); }
   mapped_[static_cast<ea_t>(ns)] = ne;
+  set_pages(start, end, true);
   lk.unlock();
   if (on_map) on_map(addr, size);
   return true;
@@ -162,6 +163,7 @@ void Memory::unmap(ea_t addr, u32 size) {
   const u64 start = addr & ~static_cast<u64>(kPage - 1);
   const u64 end = std::min<u64>((static_cast<u64>(addr) + size + kPage - 1) & ~static_cast<u64>(kPage - 1), kSize);
   std::lock_guard<std::mutex> lk(m_);
+  set_pages(start, end, false);
   std::vector<std::pair<u64, u64>> keep;
   for (auto it = mapped_.begin(); it != mapped_.end();) {
     const u64 s = it->first, e = it->second;
@@ -180,15 +182,25 @@ void Memory::unmap(ea_t addr, u32 size) {
   for (auto& k : keep) mapped_[static_cast<ea_t>(k.first)] = k.second;
 }
 
+void Memory::set_pages(u64 start, u64 end, bool mapped) {
+  for (u64 p = start / kPage; p < end / kPage; ++p) {
+    const u64 bit = 1ull << (p % 64);
+    if (mapped) pages_[p / 64].fetch_or(bit, std::memory_order_release);
+    else pages_[p / 64].fetch_and(~bit, std::memory_order_release);
+  }
+}
+
 bool Memory::is_mapped(ea_t addr, u64 size) const {
   if (size == 0) return true;
-  const u64 end = static_cast<u64>(addr) + size;
-  if (end > kSize) return false;
-  std::lock_guard<std::mutex> lk(m_);
-  auto it = mapped_.upper_bound(addr);
-  if (it == mapped_.begin()) return false;
-  --it;
-  return it->first <= addr && it->second >= end;
+  if (size > kSize - addr) return false;
+  const u64 last = (addr + size - 1) / kPage;
+  for (u64 p = addr / kPage; p <= last;) {
+    const u64 n = std::min<u64>(64 - p % 64, last - p + 1);  // pages of this word
+    const u64 want = (n == 64 ? ~0ull : (1ull << n) - 1) << (p % 64);
+    if ((pages_[p / 64].load(std::memory_order_acquire) & want) != want) return false;
+    p += n;
+  }
+  return true;
 }
 
 namespace {

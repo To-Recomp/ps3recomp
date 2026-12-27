@@ -2,6 +2,7 @@
 // embedded SPU ELF into blocks at branches, branch targets and invalid words.
 #include <cstring>
 
+#include "ps3rt/memory.hpp"
 #include "ps3rec/spu_gen.hpp"
 #include "spu_asm.hpp"
 #include "spu_recomp.hpp"
@@ -40,6 +41,48 @@ void test_block_runs_only_on_matching_words() {
   CHECK(run_at_0x100(s::il(4, 5), 10) == 5);  // an instruction budget needs the interpreter
 }
 
+// Blocks of every shape the 16 byte comparison takes (below, at and past a chunk, unaligned tail): one differing byte anywhere must
+// reject the block, the exact words must accept it.
+void test_block_match_checks_every_word() {
+  static u32 words[64];
+  static ps3rt::spu::Block blocks[7];
+  const u32 lens[] = {1, 3, 4, 7, 8, 9, 64};
+  std::vector<u8> ls(ps3rt::spu::kLsSize, 0);
+  for (u32 i = 0; i < 64; i++) words[i] = 0x01020304u * (i + 1);
+  for (u32 n = 0; n < 7; n++) {
+    const u32 addr = 0x1000 + n * 0x400;
+    blocks[n] = {addr, lens[n], words, nullptr, nullptr};
+    std::memcpy(ls.data() + addr, words, lens[n] * 4);
+  }
+  ps3rt::spu::register_blocks(blocks, 7);
+  for (u32 n = 0; n < 7; n++) {
+    const u32 addr = blocks[n].addr;
+    CHECK(ps3rt::spu::find_block(addr, ls.data()) == &blocks[n]);
+    for (u32 byte = 0; byte < lens[n] * 4; byte++) {
+      ls[addr + byte] ^= 0x80;
+      CHECK(ps3rt::spu::find_block(addr, ls.data()) == nullptr);
+      ls[addr + byte] ^= 0x80;
+    }
+  }
+}
+
+// The page table behind is_mapped: ranges that cross its 64 page words, holes left by unmap, the ends of the address space.
+void test_is_mapped_follows_map_and_unmap() {
+  ps3rt::Memory m;
+  const u32 base = 0x40000000u, page = ps3rt::Memory::kPage;
+  CHECK(!m.is_mapped(base, 1));
+  CHECK(m.map(base + 60 * page, 10 * page));
+  CHECK(m.is_mapped(base + 60 * page, 10 * page));
+  CHECK(!m.is_mapped(base + 60 * page - 1, 2));
+  CHECK(!m.is_mapped(base + 60 * page, 10 * page + 1));
+  m.unmap(base + 64 * page, page);
+  CHECK(m.is_mapped(base + 60 * page, 4 * page));
+  CHECK(!m.is_mapped(base + 63 * page, 2 * page));
+  CHECK(!m.is_mapped(base + 64 * page, 1));
+  CHECK(m.is_mapped(base + 65 * page, 5 * page));
+  CHECK(!m.is_mapped(0xFFFFF000u, 0x2000));  // past the end of the address space
+}
+
 void test_generator_cuts_blocks() {
   // 0: il  4: ai (branch target)  8: brnz -> 4   c: stop   10: invalid word   14: il
   const std::vector<u32> text = {s::il(3, 3), s::ai(3, 3, -1), s::brnz(3, -1), s::stop(0), 0x00A00000u /* unused opcode */, s::il(5, 1)};
@@ -61,6 +104,8 @@ void test_generator_cuts_blocks() {
 
 int main() {
   test_block_runs_only_on_matching_words();
+  test_block_match_checks_every_word();
+  test_is_mapped_follows_map_and_unmap();
   test_generator_cuts_blocks();
   return finish("spu_test_recomp");
 }

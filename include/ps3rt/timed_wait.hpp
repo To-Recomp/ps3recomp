@@ -5,6 +5,10 @@
 #include <mutex>
 #include <thread>
 
+#if defined(_WIN32)
+#include <immintrin.h>
+#endif
+
 namespace ps3rt {
 
 // The wait time to hand to condition_variable::wait_for. libc++ on Windows (the Zig build) passes whole milliseconds to the OS, rounded down: a wait of
@@ -27,12 +31,19 @@ inline void host_sleep(std::chrono::microseconds d) { std::this_thread::sleep_fo
 void hires_sleep(std::chrono::microseconds d);
 
 // A guest sleep (sys_timer_usleep): on Windows a sleep is at least a timer tick (1-2 ms) however short, which turns a game's 300 us polling loop into 2 ms steps and lengthens every
-// wait of the frame. The last 0.7 ms of a Windows sleep yield the core until the time is up, the rest is a high resolution timer wait; other hosts sleep.
+// wait of the frame. A polling sleep (under 0.7 ms) waits on the high resolution timer alone and may wake up to half a millisecond late: spinning for it cost a whole
+// processor for a game thread that polls all the time, which the SPU threads decoding a movie need. A longer one is a timer wait that ends early plus a `pause`
+// loop up to the time asked (`pause` and not yield: it leaves the hyperthread sibling the core). Other hosts sleep.
 inline void precise_sleep(std::chrono::microseconds d) {
 #if defined(_WIN32)
+  if (d >= std::chrono::microseconds(100) && d <= std::chrono::microseconds(700)) {
+    hires_sleep(d);
+    return;
+  }
   const auto until = std::chrono::steady_clock::now() + d;
   if (d > std::chrono::microseconds(700)) hires_sleep(d - std::chrono::microseconds(700));  // wakes 0..0.55 ms late, so before `until`
-  while (std::chrono::steady_clock::now() < until) std::this_thread::yield();
+  while (std::chrono::steady_clock::now() < until)
+    for (int i = 0; i < 32; ++i) _mm_pause();
 #else
   std::this_thread::sleep_for(d);
 #endif

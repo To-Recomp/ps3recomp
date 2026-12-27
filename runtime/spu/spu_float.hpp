@@ -87,6 +87,9 @@ PS3RT_SPU_FP_INLINE u32 fnms_(u32 a, u32 b, u32 c) {
 // the host's overflow range this is exactly the SPU result. Zero and denormal operands and results become +0 as on the SPU.
 #if defined(__SSE2__) && (defined(__GNUC__) || defined(__clang__))
 #define PS3RT_SPU_FP_HOST 1
+#if defined(__AVX__)
+#include <immintrin.h>
+#endif
 struct RoundZero {  // the calling thread rounds toward zero, denormals are zero, while this lives
   unsigned saved;
   RoundZero() : saved(_mm_getcsr()) {
@@ -116,6 +119,21 @@ PS3RT_SPU_FP_INLINE bool host_arith4(const u32* a, const u32* b, const u32* c, u
   if (_mm_movemask_epi8(over)) return false;
   if constexpr (OP == Arith::sub) ib = _mm_xor_si128(ib, sign);
   if constexpr (OP == Arith::msub) ic = _mm_xor_si128(ic, sign);
+#if defined(__AVX__)  // the four lanes in one register: the same operations, half as many instructions
+  __m256d w = _mm256_cvtps_pd(_mm_castsi128_ps(ia));
+  const __m256d y = _mm256_cvtps_pd(_mm_castsi128_ps(ib));
+  if constexpr (OP == Arith::add || OP == Arith::sub) {
+    w = _mm256_add_pd(w, y);
+  } else {
+    w = _mm256_mul_pd(w, y);
+    if constexpr (OP != Arith::mul) {
+      const __m256d z = _mm256_cvtps_pd(_mm_castsi128_ps(ic));
+      if constexpr (OP == Arith::nmsub) w = _mm256_sub_pd(z, w);
+      else w = _mm256_add_pd(w, z);
+    }
+  }
+  const __m128i r = _mm_castps_si128(_mm256_cvtpd_ps(w));
+#else
   const __m128 x = _mm_castsi128_ps(ia), y = _mm_castsi128_ps(ib), z = _mm_castsi128_ps(ic);
   __m128d lo = _mm_cvtps_pd(x), hi = _mm_cvtps_pd(_mm_movehl_ps(x, x));
   const __m128d ylo = _mm_cvtps_pd(y), yhi = _mm_cvtps_pd(_mm_movehl_ps(y, y));
@@ -137,6 +155,7 @@ PS3RT_SPU_FP_INLINE bool host_arith4(const u32* a, const u32* b, const u32* c, u
     }
   }
   const __m128i r = _mm_castps_si128(_mm_movelh_ps(_mm_cvtpd_ps(lo), _mm_cvtpd_ps(hi)));
+#endif
   const __m128i mag = _mm_and_si128(r, abs_mask);
   if (_mm_movemask_epi8(_mm_cmpgt_epi32(mag, big))) return false;
   const __m128i zero = _mm_cmpgt_epi32(_mm_set1_epi32(0x00800000), mag);  // zero or denormal: +0
@@ -150,27 +169,28 @@ inline bool fmgt(u32 a, u32 b) { return std::fabs(to_d(a)) > std::fabs(to_d(b));
 inline bool feq(u32 a, u32 b) { return to_d(a) == to_d(b); }
 inline bool fmeq(u32 a, u32 b) { return std::fabs(to_d(a)) == std::fabs(to_d(b)); }
 
-// Exact scaling by 2^n of a double that is a power-of-two multiple of itself (no rounding for the ranges used here).
-inline double scale2(double v, int n) { return std::ldexp(v, n); }
+// Exact scaling by 2^n (the values are floats and 32 bit integers, the exponents at most 200: no rounding, overflow or underflow). A
+// multiplication by the power built from its bits, not std::ldexp: that is a slow library call on Windows, in the movie decoder's loops.
+PS3RT_SPU_FP_INLINE double scale2(double v, int n) { return v * bits_to_double(static_cast<u64>(1023 + n) << 52); }
 
 // cflts / cfltu: scale = 173 - imm8 (multiply by 2^scale), truncate, saturate
-inline u32 cflts(u32 a, unsigned i8) {
+PS3RT_SPU_FP_INLINE u32 cflts(u32 a, unsigned i8) {
   const double v = scale2(to_d(a), 173 - static_cast<int>(i8));
   if (v >= 2147483648.0) return 0x7FFFFFFFu;
   if (v <= -2147483648.0) return 0x80000000u;
   return static_cast<u32>(static_cast<std::int32_t>(v));  // trunc toward zero
 }
-inline u32 cfltu(u32 a, unsigned i8) {
+PS3RT_SPU_FP_INLINE u32 cfltu(u32 a, unsigned i8) {
   const double v = scale2(to_d(a), 173 - static_cast<int>(i8));
   if (v >= 4294967296.0) return 0xFFFFFFFFu;
   if (v <= 0.0) return 0;
   return static_cast<u32>(v);
 }
 // csflt / cuflt: scale = 155 - imm8 (divide by 2^scale), truncate to float
-inline u32 csflt(u32 a, unsigned i8) {
+PS3RT_SPU_FP_INLINE u32 csflt(u32 a, unsigned i8) {
   return pack_trunc(scale2(static_cast<double>(static_cast<std::int32_t>(a)), -(155 - static_cast<int>(i8))), 0.0);
 }
-inline u32 cuflt(u32 a, unsigned i8) {
+PS3RT_SPU_FP_INLINE u32 cuflt(u32 a, unsigned i8) {
   return pack_trunc(scale2(static_cast<double>(a), -(155 - static_cast<int>(i8))), 0.0);
 }
 

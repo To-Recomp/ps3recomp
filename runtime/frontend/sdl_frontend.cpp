@@ -43,7 +43,10 @@ bool SdlFrontend::init(Runtime& rt) {
   for (int i = 0; i < SDL_NumJoysticks(); ++i) {
     if (SDL_IsGameController(i)) {
       controller_ = SDL_GameControllerOpen(i);
-      if (controller_) break;
+      if (controller_) {
+        std::fprintf(stderr, "[pad] controller: %s\n", SDL_GameControllerName(static_cast<SDL_GameController*>(controller_)));
+        break;
+      }
     }
   }
   SDL_AudioSpec want{}, have{};
@@ -51,19 +54,88 @@ bool SdlFrontend::init(Runtime& rt) {
   want.format = AUDIO_F32SYS;
   want.channels = 2;
   want.samples = 512;
+  want.userdata = &audio_ring_;
+  want.callback = [](void* ring, Uint8* out, int bytes) { static_cast<AudioRing*>(ring)->pull(reinterpret_cast<float*>(out), static_cast<u32>(bytes) / (2 * sizeof(float))); };
   audio_dev_ = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
   if (audio_dev_) {
-    const SDL_AudioDeviceID dev = audio_dev_;
-    frontend_set_audio_sink(rt, [dev](const float* s, u32 frames) {
-      // keep the latency bounded: drop when more than 8 blocks wait
-      if (SDL_GetQueuedAudioSize(dev) > 8 * 256 * 2 * sizeof(float)) return;
-      SDL_QueueAudio(dev, s, frames * 2 * sizeof(float));
+    frontend_set_audio_sink(rt, [this](const float* s, u32 frames) {
+      ++audio_blocks_;
+      audio_ring_.push(s, frames);
     });
     SDL_PauseAudioDevice(audio_dev_, 0);
   } else {
     std::fprintf(stderr, "SDL_OpenAudioDevice: %s (no sound)\n", SDL_GetError());
   }
   return true;
+}
+
+namespace {
+// cellPad button bit -> the controller button a player presses for it (the reverse of update_pad, written out on its own so that a
+// wrong mapping there shows in a test run).
+struct VirtualButton {
+  u32 bit;  // digital1 | digital2 << 8, the layout of Runtime::script_buttons
+  SDL_GameControllerButton button;
+};
+constexpr VirtualButton kVirtualButtons[] = {
+    {0x0001, SDL_CONTROLLER_BUTTON_BACK},          {0x0002, SDL_CONTROLLER_BUTTON_LEFTSTICK},  {0x0004, SDL_CONTROLLER_BUTTON_RIGHTSTICK},
+    {0x0008, SDL_CONTROLLER_BUTTON_START},         {0x0010, SDL_CONTROLLER_BUTTON_DPAD_UP},    {0x0020, SDL_CONTROLLER_BUTTON_DPAD_RIGHT},
+    {0x0040, SDL_CONTROLLER_BUTTON_DPAD_DOWN},     {0x0080, SDL_CONTROLLER_BUTTON_DPAD_LEFT},  {0x0400, SDL_CONTROLLER_BUTTON_LEFTSHOULDER},
+    {0x0800, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER}, {0x1000, SDL_CONTROLLER_BUTTON_Y},          {0x2000, SDL_CONTROLLER_BUTTON_B},
+    {0x4000, SDL_CONTROLLER_BUTTON_A},             {0x8000, SDL_CONTROLLER_BUTTON_X}};
+
+int SDLCALL virtual_rumble(void*, Uint16 low, Uint16 high) {
+  std::fprintf(stderr, "[pad] virtual controller vibrates: low %u high %u\n", low, high);
+  return 0;
+}
+}  // namespace
+
+bool SdlFrontend::use_virtual_pad(Runtime& rt) {
+  // without it SDL ignores presses while the window has no focus (an SSH session has no desktop to give it one)
+  SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+  SDL_VirtualJoystickDesc d{};
+  d.version = SDL_VIRTUAL_JOYSTICK_DESC_VERSION;
+  d.type = SDL_JOYSTICK_TYPE_GAMECONTROLLER;
+  d.naxes = SDL_CONTROLLER_AXIS_MAX;
+  d.nbuttons = SDL_CONTROLLER_BUTTON_MAX;
+  d.name = "ps3rt virtual controller";
+  d.Rumble = virtual_rumble;
+  const int index = SDL_JoystickAttachVirtualEx(&d);
+  if (index < 0 || !SDL_IsGameController(index)) {
+    std::fprintf(stderr, "[pad] no virtual controller: %s\n", SDL_GetError());
+    return false;
+  }
+  if (controller_) SDL_GameControllerClose(static_cast<SDL_GameController*>(controller_));
+  controller_ = SDL_GameControllerOpen(index);
+  if (!controller_) return false;
+  virtual_ = SDL_GameControllerGetJoystick(static_cast<SDL_GameController*>(controller_));
+  rt.script_through_frontend = true;
+  std::fprintf(stderr, "[pad] controller: %s (route inputs)\n", SDL_GameControllerName(static_cast<SDL_GameController*>(controller_)));
+  return true;
+}
+
+void SdlFrontend::drive_virtual_pad(Runtime& rt) {
+  SDL_Joystick* j = static_cast<SDL_Joystick*>(virtual_);
+  const u32 pressed = rt.script_buttons.load(std::memory_order_relaxed);
+  for (const VirtualButton& v : kVirtualButtons) SDL_JoystickSetVirtualButton(j, v.button, (pressed & v.bit) ? 1 : 0);
+  const s32 stick = rt.script_stick.load(std::memory_order_relaxed);
+  auto axis = [](u32 byte) { return static_cast<Sint16>(static_cast<int>(byte) * 257 - 32768); };
+  SDL_JoystickSetVirtualAxis(j, SDL_CONTROLLER_AXIS_LEFTX, stick < 0 ? 0 : axis(stick & 0xFF));
+  SDL_JoystickSetVirtualAxis(j, SDL_CONTROLLER_AXIS_LEFTY, stick < 0 ? 0 : axis((stick >> 8) & 0xFF));
+  // triggers rest at the low end of the joystick range
+  SDL_JoystickSetVirtualAxis(j, SDL_CONTROLLER_AXIS_TRIGGERLEFT, (pressed & 0x0100) ? 32767 : -32768);
+  SDL_JoystickSetVirtualAxis(j, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, (pressed & 0x0200) ? 32767 : -32768);
+  SDL_GameControllerUpdate();
+}
+
+void SdlFrontend::update_rumble(Runtime& rt) {
+  if (!controller_) return;
+  const PadRumble want = frontend_get_rumble(rt, 0);
+  const Uint32 now = SDL_GetTicks();
+  if (want == rumble_ && (want == PadRumble{} || now - rumble_at_ < 30000)) return;
+  rumble_ = want;
+  rumble_at_ = now;
+  // the large motor is the low frequency one; the game sets and clears, so each command lasts until the next
+  SDL_GameControllerRumble(static_cast<SDL_GameController*>(controller_), static_cast<Uint16>(want.large * 257), want.small ? 0xFFFF : 0, 60000);
 }
 
 void SdlFrontend::update_pad(Runtime& rt) {
@@ -145,24 +217,38 @@ void SdlFrontend::pump(Runtime& rt) {
         if (controller_ && SDL_GameControllerFromInstanceID(e.cdevice.which) == controller_) {
           SDL_GameControllerClose(static_cast<SDL_GameController*>(controller_));
           controller_ = nullptr;
+          rumble_ = {};
         }
         break;
       default:
         break;
     }
   }
+  if (virtual_) drive_virtual_pad(rt);
   update_pad(rt);
+  update_rumble(rt);
   if (!any) SDL_Delay(4);
+}
+
+std::string SdlFrontend::audio_summary() const {
+  if (!audio_blocks_) return {};
+  const AudioRing::Stats a = audio_ring_.stats();
+  char b[160];
+  std::snprintf(b, sizeof b, "[audio] window device: %u blocks, %u gaps (%.0f ms of silence), %.0f ms dropped", audio_blocks_.load(), a.gaps,
+                static_cast<double>(a.missing) / 48.0, static_cast<double>(a.dropped) / 48.0);
+  return b;
 }
 
 void SdlFrontend::shutdown() {
   if (audio_dev_) {
     SDL_CloseAudioDevice(audio_dev_);
     audio_dev_ = 0;
+    std::fprintf(stderr, "%s\n", audio_summary().c_str());
   }
   if (controller_) {
     SDL_GameControllerClose(static_cast<SDL_GameController*>(controller_));
     controller_ = nullptr;
+    virtual_ = nullptr;
   }
   if (window_) {
     SDL_DestroyWindow(window_);

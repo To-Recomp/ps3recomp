@@ -4,7 +4,7 @@
 # Needs user data that holds the save of the game at the Memory Circle after the first two battles (symphonia-chronicles-new-game-circle.txt, then
 # symphonia-chronicles-battle-save.txt); the title menu opens with Load Game selected when a save exists. Follows the screen, so a slower machine only waits longer; at --time-scale 1 or 4.
 # Where the battle happens depends on the game's own random numbers: the field patrol walks a square (down, right, up, left) until the white
-# flash that opens the battle. The route asserts the battle (its HUD shows) and the menu after it (a lost battle or a stuck game has no field menu); the screenshots (shots/) show the rest.
+# flash that opens the battle. The route asserts the battle (its HUD shows), that it was won (the run is not back on the circle) and the menu after it; the screenshots (shots/) show the rest.
 # The second half is symphonia-chronicles-reload-check.txt: run it afterwards on the same user data.
 # Run: ps3-run <PS3_GAME> --headless --pad-clock flips --time-scale 4 --user-dir <dir> --script this-file --exit-after 1200
 include symphonia-chronicles-screens.txt
@@ -46,6 +46,9 @@ mark battle24
 tap CROSS 0.3 2 for 60
 mark after
 wait 3
+# a lost battle ends at the game over screen, which the presses above pass: they load the save again and leave the run on the circle. A won one
+# leaves it on the field, so the circle view here means the battle was lost (exit code 3)
+waitfor !jloaded,circle,circlew timeout 10
 shot shots/05-after-battle.png
 press TRIANGLE 0.3
 waitfor menu timeout 20

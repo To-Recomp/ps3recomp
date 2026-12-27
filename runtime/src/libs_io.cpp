@@ -60,8 +60,10 @@ u64 cellPadGetData(Args& a) {
   {
     const double t = Runtime::get().cfg.pad_clock_flips ? static_cast<double>(Runtime::get().flips.load(std::memory_order_relaxed)) / 60.0
                                                          : std::chrono::duration<double>(std::chrono::steady_clock::now() - Runtime::get().started).count();
-    const u32 sb = Runtime::get().script_buttons.load(std::memory_order_relaxed);
-    const s32 ss = Runtime::get().script_stick.load(std::memory_order_relaxed);
+    // route inputs go straight in, unless the front end plays them on its virtual controller (they are then part of the pad state)
+    const bool direct = !Runtime::get().script_through_frontend.load(std::memory_order_relaxed);
+    const u32 sb = direct ? Runtime::get().script_buttons.load(std::memory_order_relaxed) : 0;
+    const s32 ss = direct ? Runtime::get().script_stick.load(std::memory_order_relaxed) : -1;
     s.digital1 |= sb & 0xFF;
     s.digital2 |= (sb >> 8) & 0xFF;
     if (ss >= 0) {
@@ -137,8 +139,12 @@ u64 cellPadSetActDirect(Args& a) {
   auto& p = L().pad;
   std::lock_guard<std::mutex> lk(p.m);
   if (!p.initialised) return R(CELL_PAD_ERROR_UNINITIALIZED);
-  if (a.u32_(0) >= p.max_connect) return R(CELL_PAD_ERROR_INVALID_PARAMETER);
-  return R(CELL_OK);  // there is no force feedback on the host side
+  // (port, CellPadActParam*) { u8 motor[2]; u8 reserved[6] }: motor 0 is the small one (on / off), motor 1 the large one (0..255)
+  const u32 port = a.u32_(0);
+  if (port >= p.max_connect || !a.ptr(1)) return R(CELL_PAD_ERROR_INVALID_PARAMETER);
+  if (!a.mem.is_mapped(a.ptr(1), 8)) return R(CELL_EFAULT);
+  p.rumble[port] = {a.mem.r8(a.ptr(1)), a.mem.r8(a.ptr(1) + 1)};
+  return R(CELL_OK);
 }
 u64 cellPadSetPortSetting(Args& a) {
   auto& p = L().pad;
@@ -402,6 +408,12 @@ void frontend_set_pad(Runtime& r, int port, const PadState& s) {
   if (port < 0 || port >= 7) return;
   std::lock_guard<std::mutex> lk(r.libs->pad.m);
   r.libs->pad.pad[port] = s;
+}
+
+PadRumble frontend_get_rumble(Runtime& r, int port) {
+  if (port < 0 || port >= 7) return {};
+  std::lock_guard<std::mutex> lk(r.libs->pad.m);
+  return r.libs->pad.rumble[port];
 }
 
 void frontend_set_audio_sink(Runtime& r, AudioSink sink) {

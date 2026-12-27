@@ -15,6 +15,17 @@ The CI job "Windows (MSVC)" still builds the same sources with MSVC. A run needs
 Verified (GTX 980, i7-6700K, Windows 11): the program starts, creates the GL 4.3 context, runs the Chronicles launcher and the Symphonia title, `--watch` (vectored handler), `--audio-wav` (non-silent samples), screenshots.
 Windows-only fix: `timeBeginPeriod(1)` (the 60 Hz vblank and the 5.3 ms audio blocks are paced with sleeps).
 
+## Window, keyboard, controller
+
+From the desktop (not from SSH): `.\ps3-game.exe game\PS3_GAME --user-dir user`. Closing the window asks the game to quit.
+
+A game controller SDL knows (Xbox, DualShock, DualSense, Switch Pro...) is used as soon as it is plugged in: A/B/X/Y are cross, circle, square,
+triangle; its vibration follows the game. Keyboard: arrows (directions), Z cross, X circle, A square, S triangle, Enter START,
+Backspace SELECT, Q/W L1/R1, 1/2 L2/R2, I/J/K/L left stick.
+
+Testing the controller path without one: `--virtual-pad` (a window, no `--headless`) plays a `--script` route on an SDL virtual controller
+and logs the vibration the game asks for. With `--audio-stats` a window run logs `[audio] window device: ... gaps (... ms of silence)`, every 30 s and at the end.
+
 ## Route check on Windows (what was run)
 
 The two routes of `scripts/routes/` that start from a save (`symphonia-chronicles-load-battle-save.txt`, then `symphonia-chronicles-reload-check.txt`) were run on the Windows machine below, headless, `--pad-clock flips --time-scale 1`, on a copy of the save a Linux run made at the Memory Circle in Iselia (`user-linux` copied to `user`):

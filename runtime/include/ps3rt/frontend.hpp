@@ -18,6 +18,14 @@ struct PadState {
 };
 void frontend_set_pad(Runtime& r, int port, const PadState& s);
 
+// The motors the game asked for with cellPadSetActDirect: `small` is off (0) or on, `large` is a strength 0..255. The front end reads
+// them and drives the controller.
+struct PadRumble {
+  u8 small = 0, large = 0;
+  bool operator==(const PadRumble& o) const { return small == o.small && large == o.large; }
+};
+PadRumble frontend_get_rumble(Runtime& r, int port);
+
 // Mixed stereo float samples, 48 kHz interleaved, delivered from the mixer thread every 256 frames while a cellAudio port runs.
 using AudioSink = std::function<void(const float* stereo, u32 frames)>;
 void frontend_set_audio_sink(Runtime& r, AudioSink sink);

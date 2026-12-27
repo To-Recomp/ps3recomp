@@ -506,9 +506,11 @@ bool generate(const GenOptions& opt, GenReport& report, std::string& err)
     if (!spu_files.empty())
     {
         cmake += "target_link_libraries(ps3game_generated PUBLIC ps3rt_spu)\n";
-        // SPU code is the hot path (video and audio decoding, geometry): -O3 for the lane loops, SSSE3 so that shufb inlines
+        // SPU code is the hot path (video and audio decoding, geometry): -O3 for the lane loops, SSSE3 so that shufb inlines, AVX2 (PS3RT_SPU_AVX2)
+        // because a movie decoder needs it to keep up with real time on a 2015 processor; no FMA, which would change float results
         cmake += "if(NOT MSVC)\n  set(PS3RT_SPU_BLOCK_OPTIONS -O3 -frounding-math)\n";
-        cmake += "  if(CMAKE_SYSTEM_PROCESSOR MATCHES \"x86_64|AMD64\")\n    list(APPEND PS3RT_SPU_BLOCK_OPTIONS -mssse3)\n  endif()\n";
+        cmake += "  if(CMAKE_SYSTEM_PROCESSOR MATCHES \"x86_64|AMD64\")\n    list(APPEND PS3RT_SPU_BLOCK_OPTIONS -mssse3)\n    option(PS3RT_SPU_AVX2 \"Compile the translated SPU code for AVX2 processors (Haswell, 2013, and later)\" ON)\n"
+                "    if(PS3RT_SPU_AVX2)\n      list(APPEND PS3RT_SPU_BLOCK_OPTIONS -mavx2 -mbmi -mbmi2 -mlzcnt -mpopcnt -ffp-contract=off)\n    endif()\n  endif()\n";
         cmake += "  set_source_files_properties(";
         for (const std::string& f : spu_files)
             cmake += f + ".cpp ";

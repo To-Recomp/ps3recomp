@@ -54,6 +54,9 @@ void all_ops(const u32 (&a)[4], const u32 (&b)[4], const u32 (&c)[4]) {
 }  // namespace
 
 int main() {
+#if defined(__AVX2__)
+  if (!__builtin_cpu_supports("avx2")) return 77;  // skipped
+#endif
   std::vector<u32> edge;
   for (u32 m : {0x00000000u, 0x00000001u, 0x007FFFFFu, 0x00800000u, 0x00800001u, 0x00FFFFFFu, 0x20000000u, 0x33800000u, 0x34000000u,
                 0x3F7FFFFFu, 0x3F800000u, 0x3F800001u, 0x40490FDBu, 0x4B7FFFFFu, 0x5F000000u, 0x7E800000u, 0x7F000000u, 0x7F7FFFFFu,

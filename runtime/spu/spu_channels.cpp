@@ -322,7 +322,7 @@ void Spu::idle_poll() {
   ++idle_polls_;
   if (idle_polls_ > 20000) {
     profile_count(1);
-    precise_sleep(std::chrono::microseconds(100));  // Windows: a sleep of any length lasts 2 ms
+    precise_sleep(std::chrono::microseconds(90));  // Windows: a sleep of any length lasts 2 ms
   } else if (idle_polls_ > 500) {
     std::this_thread::yield();
   }

@@ -1,5 +1,7 @@
 // Guest memory: one 4 GiB flat reservation, big-endian accessors for host code, range allocators.
 #pragma once
+#include <memory>
+#include <atomic>
 #include <cstddef>
 #include <map>
 #include <functional>
@@ -56,7 +58,7 @@ class Memory {
   std::function<void(ea_t, u32)> on_map;  // called after every successful map() (debug watch points arm ranges as they appear)
   // Releases the pages (their content is lost).
   void unmap(ea_t addr, u32 size);
-  // True when every byte of [addr, addr+size) is mapped.
+  // True when every byte of [addr, addr+size) is mapped. Lock free: the SPU DMA path asks millions of times a second.
   bool is_mapped(ea_t addr, u64 size) const;
 
   // Big-endian accessors for host code (the guest side uses the generated PPC_LOAD/PPC_STORE macros).
@@ -79,8 +81,11 @@ class Memory {
 
  private:
   u8* base_ = nullptr;
+  void set_pages(u64 start, u64 end, bool mapped);  // page aligned byte range; with m_ held
+
   mutable std::mutex m_;
   std::map<ea_t, u64> mapped_;  // start -> end (exclusive), coalesced
+  std::unique_ptr<std::atomic<u64>[]> pages_;  // one bit per page, mirrors mapped_
 };
 
 }  // namespace ps3rt

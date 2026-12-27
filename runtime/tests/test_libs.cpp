@@ -4,6 +4,7 @@
 #include <fstream>
 #include <vector>
 
+#include "ps3rt/audio_ring.hpp"
 #include "fixture.hpp"
 #include "libs.hpp"
 #include "ps3rt/sfo.hpp"
@@ -95,7 +96,39 @@ static void sd_file_load(PPCContext& c, uint8_t*) {
   }
 }
 
+// The window's audio buffer: nothing plays before the cushion is there, running dry is counted and waits for the cushion again, and
+// the latency bound drops what exceeds it.
+static void test_audio_ring() {
+  AudioRing r(4, 8);
+  const auto block = [](float first, u32 frames) {
+    std::vector<float> v;
+    for (u32 i = 0; i < frames; ++i) { v.push_back(first + static_cast<float>(i)); v.push_back(-(first + static_cast<float>(i))); }
+    return v;
+  };
+  std::vector<float> out(6, 9.0f);
+  r.push(block(1, 2).data(), 2);
+  r.pull(out.data(), 3);
+  CHECK(out == (std::vector<float>{0, 0, 0, 0, 0, 0}));  // below the cushion: silence, not a gap
+  CHECK(r.stats().gaps == 0);
+  r.push(block(3, 2).data(), 2);
+  r.pull(out.data(), 3);
+  CHECK(out == (std::vector<float>{1, -1, 2, -2, 3, -3}));
+  r.pull(out.data(), 3);
+  CHECK(out == (std::vector<float>{4, -4, 0, 0, 0, 0}));
+  CHECK(r.stats().gaps == 1 && r.stats().missing == 2);
+  r.push(block(5, 2).data(), 2);
+  r.pull(out.data(), 3);
+  CHECK(out == (std::vector<float>{0, 0, 0, 0, 0, 0}));  // collecting the cushion again
+  r.push(block(7, 8).data(), 8);  // 2 held: room for 6 (and the write wraps)
+  CHECK(r.stats().dropped == 2);
+  out.assign(16, 9.0f);
+  r.pull(out.data(), 8);
+  CHECK(out == (std::vector<float>{5, -5, 6, -6, 7, -7, 8, -8, 9, -9, 10, -10, 11, -11, 12, -12}));
+  CHECK(r.stats().gaps == 1);
+}
+
 int main() {
+  test_audio_ring();
   TestRuntime t("libs");
   g_t = &t;
   Memory& m = t.mem();
@@ -409,6 +442,16 @@ int main() {
       CHECK_EQ(m.r16(d + 4 + (8 + 4) * 2), 0);     // TRIANGLE released
       t.rt->cfg.pad_script.clear();
       t.hle(x, "cellPadSetPortSetting", 0, 0);
+    }
+    {
+      const ea_t act = t.alloc(8);
+      m.w8(act, 1);
+      m.w8(act + 1, 200);
+      CHECK_EQ(static_cast<u32>(t.hle(x, "cellPadSetActDirect", 0, act)), 0u);
+      CHECK(frontend_get_rumble(*t.rt, 0) == (PadRumble{1, 200}));
+      CHECK(frontend_get_rumble(*t.rt, 1) == PadRumble{});
+      CHECK_EQ(static_cast<u32>(t.hle(x, "cellPadSetActDirect", 7, act)), 0x80121102u);
+      CHECK_EQ(static_cast<u32>(t.hle(x, "cellPadSetActDirect", 0, 0)), 0x80121102u);
     }
     PadState gone;
     gone.connected = false;

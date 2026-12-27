@@ -65,7 +65,7 @@ What a translated program links against: guest memory, the lv2 kernel, the libra
 talks to it through `include/ps3rt/abi.hpp` (`ps3rt_call_indirect`, `ps3rt_syscall`, `ps3rt_register_hle`...).
 
 ```
-ps3-run <PS3_GAME dir> [--bdvd <dir>] [--user-dir <dir>] [--headless] [--gpu rsx|null] [--null-gpu] [--screenshot <s> <file.png>] [--log-hle] [--trace-syscalls] [--trace-fs] [--trace-sync] [--watch ADDR[:LEN]] [--stats] [--exit-after <s>]
+ps3-run <PS3_GAME dir> [--bdvd <dir>] [--user-dir <dir>] [--headless] [--virtual-pad] [--gpu rsx|null] [--null-gpu] [--screenshot <s> <file.png>] [--log-hle] [--trace-syscalls] [--trace-fs] [--trace-sync] [--watch ADDR[:LEN]] [--stats] [--exit-after <s>]
 
 
 Scripted input and inspection: `--press BTN SEC HOLD` (repeatable; CROSS CIRCLE SQUARE TRIANGLE START SELECT L1 L2 R1 R2 L3 R3 UP DOWN LEFT RIGHT) and `--stick LX LY SEC HOLD` hold buttons / the left stick (0..255) from SEC seconds after process start; the script is applied inside `cellPadGetData` on top of whatever a front end publishes, so it also works headless and cannot be overwritten. `--screenshot S FILE` is repeatable. `--sample SEC` prints what every guest thread is looping on (lr histogram and call stacks) and `--trace-hle NAME[,NAME]` logs the named library functions with arguments and result.

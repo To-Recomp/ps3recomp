@@ -117,6 +117,7 @@ struct Runtime::Libs {
     std::mutex m;
     bool initialised = false;
     PadState pad[7];
+    PadRumble rumble[7];  // cellPadSetActDirect
     u32 max_connect = 0;
     u32 setting[7] = {};  // cellPadSetPortSetting flags: 1 = pressure values, 2 = sensor values
   } pad;

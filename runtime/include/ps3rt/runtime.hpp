@@ -92,6 +92,7 @@ class Runtime {
   // stick lx | ly << 8 (-1: not driven).
   std::atomic<u32> script_buttons{0};
   std::atomic<s32> script_stick{-1};
+  std::atomic<bool> script_through_frontend{false};  // ps3-run --virtual-pad: the front end reads the two above
   const std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();  // pad script times are relative to this
   Kernel kernel;
   Dispatch dispatch;

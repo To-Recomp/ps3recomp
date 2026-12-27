@@ -45,6 +45,8 @@ void usage() {
                "  --app-home <dir>    guest /app_home (default <PS3_GAME>/USRDIR)\n"
                "  --user-dir <dir>    host directory of /dev_hdd0, /dev_hdd1, /dev_flash (default: per-user data dir, or $PS3RT_USER_DIR)\n"
                "  --headless          no window, no audio device, no controller (the guest still gets a connected, idle pad)\n"
+               "  --virtual-pad       with a window: the route's buttons and left stick are played on an SDL virtual game controller, read like a\n"
+               "                      real one (test of the controller path); the vibration the game asks for is logged\n"
                "  --gpu rsx|null      rsx: OpenGL RSX (default; a window when the SDL front end is built in, offscreen with --headless)\n"
                "                      null: bring-up GPU, consumes the FIFO, completes flips at 60 Hz, draws nothing\n"
                "  --null-gpu          same as --gpu null\n"
@@ -203,6 +205,7 @@ int ps3rt_run_main(int argc, char** argv) {
   double time_scale_arg = 1.0, vblank_hz = 0;
   std::string audio_wav;
   bool audio_stats = false;
+  bool virtual_pad = false;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     auto need = [&](const char* name) -> const char* {
@@ -288,6 +291,7 @@ int ps3rt_run_main(int argc, char** argv) {
     else if (a == "--enter-button") cfg.enter_button = std::atoi(need("--enter-button"));
     else if (a == "--audio-wav") { audio_wav = need("--audio-wav"); audio_stats = true; }
     else if (a == "--audio-stats") audio_stats = true;
+    else if (a == "--virtual-pad") virtual_pad = true;
     else if (a == "--stats") stats = cfg.crash_report = true;
     else if (a == "--profile") profile = true;
     else if (a == "--exit-after") exit_after = std::atof(need("--exit-after"));
@@ -298,8 +302,16 @@ int ps3rt_run_main(int argc, char** argv) {
   // A window is the default when the SDL front end is built in.
 #if defined(PS3RT_SDL)
   const bool want_window = !cfg.headless;
+  if (virtual_pad && !want_window) {
+    std::fprintf(stderr, "ps3-run: --virtual-pad needs a window (no --headless)\n");
+    return 2;
+  }
 #else
   cfg.headless = true;
+  if (virtual_pad) {
+    std::fprintf(stderr, "ps3-run: --virtual-pad needs the SDL front end, which this build does not have\n");
+    return 2;
+  }
 #endif
   if (game.empty()) {
     usage();
@@ -348,6 +360,7 @@ int ps3rt_run_main(int argc, char** argv) {
   if (want_window) {
     have_fe = fe.init(rt);
     if (!have_fe) std::fprintf(stderr, "ps3-run: SDL front end unavailable, running without a window\n");
+    if (virtual_pad && !(have_fe && fe.use_virtual_pad(rt))) return 1;
   }
 #endif
   RsxGpu* rsx_gpu = nullptr;
@@ -410,6 +423,13 @@ int ps3rt_run_main(int argc, char** argv) {
     if (stats) std::fprintf(stderr, "\n--- run report ---\n%s", rt.report().c_str());
   });
 
+  // what the guest's mixer produced, and with a window what reached the audio device
+  auto report_audio = [&] {
+    std::fprintf(stderr, "[ps3rt] %s\n", audio_cap.summary().c_str());
+#if defined(PS3RT_SDL)
+    if (have_fe && !fe.audio_summary().empty()) std::fprintf(stderr, "%s\n", fe.audio_summary().c_str());
+#endif
+  };
   std::atomic<bool> done{false};
   int code = 0;
   std::thread guest([&] {
@@ -425,7 +445,7 @@ int ps3rt_run_main(int argc, char** argv) {
         std::fprintf(stderr, "[ps3rt] --exit-after %.1f s reached\n", exit_after);
         if (audio_stats) {
           audio_cap.close();
-          std::fprintf(stderr, "[ps3rt] %s\n", audio_cap.summary().c_str());
+          report_audio();
         }
         if (stats) std::fprintf(stderr, "\n--- run report ---\n%s", rt.report().c_str());
         std::fflush(stderr);
@@ -438,7 +458,7 @@ int ps3rt_run_main(int argc, char** argv) {
     audio_report = std::thread([&] {
       for (int s = 0; !done; ++s) {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        if (s % 300 == 299 && !done) std::fprintf(stderr, "[ps3rt] %s\n", audio_cap.summary().c_str());
+        if (s % 300 == 299 && !done) report_audio();
       }
     });
   }
@@ -633,7 +653,7 @@ int ps3rt_run_main(int argc, char** argv) {
             std::fprintf(stderr, "[route] quit at %.1f s\n", now());
             if (audio_stats) {
               audio_cap.close();
-              std::fprintf(stderr, "[ps3rt] %s\n", audio_cap.summary().c_str());
+              report_audio();
             }
             std::fflush(stderr);
             std::_Exit(0);
@@ -688,7 +708,7 @@ int ps3rt_run_main(int argc, char** argv) {
   if (audio_report.joinable()) audio_report.join();
   if (audio_stats) {
     audio_cap.close();
-    std::fprintf(stderr, "[ps3rt] %s\n", audio_cap.summary().c_str());
+    report_audio();
   }
   rt.gpu->shutdown();  // before the window goes away
 #if defined(PS3RT_SDL)

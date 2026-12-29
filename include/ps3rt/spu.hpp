@@ -390,7 +390,7 @@ class SpuThread : public SpuEnv {
   ~SpuThread() override;
   u32 id() const { return id_; }
   u32 group_id() const { return group_id_; }
-  u32 index() const { return index_; }  // slot in the group
+  u32 index() const { return index_; }  // the spu_num label given to sys_spu_thread_initialize
   Spu& spu() { return spu_; }
   const std::string& name() const { return init_.name; }
   // SpuEnv
@@ -411,8 +411,8 @@ class SpuThread : public SpuEnv {
   bool exited_normally_ = false;   // sys_spu_thread_exit
   s32 exit_status_ = 0;
   u32 slot_ = ~0u;                 // physical SPU slot while running
-  struct Bound { u32 queue = 0; bool used = false; };
-  Bound spuq_[64];                 // sys_spu_thread_bind_queue
+  struct Bound { u32 num = 0, queue = 0; bool used = false; };
+  Bound spuq_[4];                  // sys_spu_thread_bind_queue: up to four queues, each under a game-chosen 32-bit number
   u32 spup_queue_[64] = {};        // sys_spu_thread_connect_event: spup -> event queue
   bool spup_used_[64] = {};
   u64 cfg_ = 0;

@@ -190,7 +190,9 @@ struct GlBackend::Impl {
   struct Targets {
     Surface* color[4] = {};
     Surface* depth = nullptr;
-    u32 w = 0, h = 0;
+    u32 w = 0, h = 0;  // size of the host surfaces: the logical size times the sample counts below
+    u32 lw = 0, lh = 0;  // logical size: what the guest's viewport, scissor and clear rectangle are in
+    u32 sx = 1, sy = 1;  // samples per pixel across and down (antialiasing 2x: 2x1, 4x: 2x2): rendered as that many pixels
     int ncolor = 0;
   };
   bool bind_targets(const RegFile& rf, const SurfaceConfig& sc, Targets& t, std::string& err);
@@ -451,9 +453,15 @@ bool GlBackend::Impl::bind_targets(const RegFile& rf, const SurfaceConfig& sc, T
   }
   if (sc.clip_x || sc.clip_y) note_once("surface clip origin (" + std::to_string(sc.clip_x) + "," + std::to_string(sc.clip_y) + ") is not offset by the host renderer");
   const bool swz = sc.type == SURF_TYPE_SWIZZLE;
-  t.w = swz ? 1u << sc.log2w : sc.width;
-  t.h = swz ? 1u << sc.log2h : sc.height;
-  if (sc.antialias != 0) note_once("surface antialiasing mode " + std::to_string(sc.antialias) + " is rendered without multisampling");
+  t.lw = swz ? 1u << sc.log2w : sc.width;
+  t.lh = swz ? 1u << sc.log2h : sc.height;
+  // A multisampled surface keeps its samples side by side (pitch and height cover them all) and the game reads them back as a texture of
+  // that many texels. They are rendered here as that many pixels (supersampling), so the texture is the surface itself.
+  t.sx = sc.antialias == 0 ? 1 : 2;
+  t.sy = sc.antialias >= 2 ? 2 : 1;
+  if (sc.antialias > 3) note_once("surface antialiasing mode " + std::to_string(sc.antialias) + " is not known");
+  t.w = t.lw * t.sx;
+  t.h = t.lh * t.sy;
   if (sc.type != SURF_TYPE_PITCH && sc.type != SURF_TYPE_SWIZZLE) {
     err = "surface type " + std::to_string(sc.type) + " is neither pitch nor swizzle";
     return false;
@@ -880,7 +888,7 @@ void GlBackend::Impl::apply_state(const RegFile& rf, const SurfaceConfig& sc, co
   const u32 sh = rf.get(NV4097_SET_SCISSOR_HORIZONTAL), sv = rf.get(NV4097_SET_SCISSOR_VERTICAL);
   gl.glEnable(GL_SCISSOR_TEST);
   {
-    u32 x = sh & 0xFFFF, w = sh >> 16, y = sv & 0xFFFF, h = sv >> 16;
+    u32 x = (sh & 0xFFFF) * t.sx, w = (sh >> 16) * t.sx, y = (sv & 0xFFFF) * t.sy, h = (sv >> 16) * t.sy;
     if (x > t.w) x = t.w;
     if (y > t.h) y = t.h;
     w = std::min(w, t.w - x);
@@ -996,7 +1004,7 @@ void GlBackend::clear(const RegFile& rf, u32 arg) {
   // clear rectangle (when set) narrows the scissor
   const u32 ch = rf.get(NV4097_SET_CLEAR_RECT_HORIZONTAL), cv = rf.get(NV4097_SET_CLEAR_RECT_VERTICAL);
   if (ch || cv) {
-    const u32 x = ch & 0xFFFF, w = ch >> 16, y = cv & 0xFFFF, h = cv >> 16;
+    const u32 x = (ch & 0xFFFF) * t.sx, w = (ch >> 16) * t.sx, y = (cv & 0xFFFF) * t.sy, h = (cv >> 16) * t.sy;
     if (w && h) gl.glScissor(x, y, std::min(w, t.w - std::min(x, t.w)), std::min(h, t.h - std::min(y, t.h)));
   }
   for (int i = 0; i < 4; ++i) {
@@ -1161,7 +1169,7 @@ bool GlBackend::draw(const RegFile& rf, const DrawBatch& b, u32 vp_generation, s
   {
     const float sx = rf.getf(NV4097_SET_VIEWPORT_SCALE), sy = rf.getf(NV4097_SET_VIEWPORT_SCALE + 4), sz = rf.getf(NV4097_SET_VIEWPORT_SCALE + 8);
     const float ox = rf.getf(NV4097_SET_VIEWPORT_OFFSET), oy = rf.getf(NV4097_SET_VIEWPORT_OFFSET + 4), oz = rf.getf(NV4097_SET_VIEWPORT_OFFSET + 8);
-    const float hw = t.w * 0.5f, hh = t.h * 0.5f;
+    const float hw = t.lw * 0.5f, hh = t.lh * 0.5f;  // window coordinates are logical pixels; the host viewport maps them to the larger surface
     vsb.scale[0] = sx / hw;
     vsb.scale[1] = sy / hh;
     vsb.scale[2] = 2.0f * sz;

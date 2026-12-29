@@ -136,6 +136,7 @@ struct Runtime::Libs {
     std::mutex m;
     bool initialised = false;
     AudioPort ports[8];
+    std::vector<u64> notify_keys;  // cellAudioSetNotifyEventQueue: queues that get one event per mixed block
     AudioSink sink;
     AudioSink tap;  // sees every mixed block too, with or without a sink (--audio-wav)
     std::thread mixer;

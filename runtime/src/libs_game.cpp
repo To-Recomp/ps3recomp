@@ -542,6 +542,12 @@ u64 cellSaveDataAutoSave2(Args& a) { return savedata_op(a, SdOp::AutoSave, 0, a.
 u64 cellSaveDataAutoLoad(Args& a) { return savedata_op(a, SdOp::AutoLoad, 0, a.ptr(3), 0, a.ptr(4), a.ptr(5), a.u32_(6), 0, a.mem.read_cstr(a.ptr(1), 32)); }
 u64 cellSaveDataAutoSave(Args& a) { return savedata_op(a, SdOp::AutoSave, 0, a.ptr(3), 0, a.ptr(4), a.ptr(5), a.u32_(6), 0, a.mem.read_cstr(a.ptr(1), 32)); }
 
+// cellSaveDataListAutoLoad/Save (version, errDialog, setList, setBuf, funcFixed, funcStat, funcFile, container, userdata): the fixed stage of
+// cellSaveDataFixedLoad/Save with the error dialog flag in front; userdata is the ninth argument, on the stack.
+u32 stack_arg9(Args& a) { return a.mem.r32(a.ctx.r[1].u32 + 0x30 + 8 * 8 + 4); }
+u64 cellSaveDataListAutoLoad(Args& a) { return savedata_op(a, SdOp::FixedLoad, a.ptr(2), a.ptr(3), a.ptr(4), a.ptr(5), a.ptr(6), a.u32_(7), stack_arg9(a), ""); }
+u64 cellSaveDataListAutoSave(Args& a) { return savedata_op(a, SdOp::FixedSave, a.ptr(2), a.ptr(3), a.ptr(4), a.ptr(5), a.ptr(6), a.u32_(7), stack_arg9(a), ""); }
+
 // RPCS3 select_and_delete: the system shows this title's saves (directories starting with the title id that hold a PARAM.SFO), the user picks one
 // and confirms, the directory is removed, and the list comes back until the user cancels (CELL_CANCEL = 1). There is no user interface here:
 // the user always picks the first entry of the list (newest first), confirms, and then cancels.
@@ -607,6 +613,8 @@ void register_lib_game(Runtime& r) {
   HLE_ADD(h, S, cellSaveDataAutoSave2);
   HLE_ADD(h, S, cellSaveDataAutoLoad);
   HLE_ADD(h, S, cellSaveDataAutoSave);
+  HLE_ADD(h, S, cellSaveDataListAutoLoad);
+  HLE_ADD(h, S, cellSaveDataListAutoSave);
   HLE_ADD(h, S, cellSaveDataDelete2);
 }
 

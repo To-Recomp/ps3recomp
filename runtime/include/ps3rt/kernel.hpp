@@ -136,10 +136,21 @@ class Kernel {
   ObjectTable<KSemaphore> semaphores{0x96};
   ObjectTable<KRwLock> rwlocks{0x88};
   ObjectTable<KEventQueue> queues{0x8D};
+  // Queues created with a non-zero key (sys_event_queue_create); a library that is given only the key (cellAudioSetNotifyEventQueue) finds
+  // its queue here.
+  void register_queue_key(u64 key, u32 id);
+  void unregister_queue(u32 id);
+  std::shared_ptr<KEventQueue> queue_by_key(u64 key) const;
   ObjectTable<KEventFlag> flags{0x98};
   ObjectTable<KEventPort> ports{0x4E};
   ObjectTable<KTimer> timers{0x11};
   ObjectTable<KSharedMemory> shm{0x08};
+
+ private:
+  mutable std::mutex queue_keys_m_;
+  std::map<u64, u32> queue_keys_;
+
+ public:
 
   // ---- memory ----
   RangeAllocator user_mem;   // sys_memory_allocate

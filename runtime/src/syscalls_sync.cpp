@@ -141,12 +141,15 @@ u64 sys_event_queue_create(Args& a) {
   if (!a.mem.is_mapped(a.ptr(0), 4)) return R(CELL_EFAULT);
   const s32 size = a.s32_(3);
   if (size <= 0 || size > 127) return R(CELL_EINVAL);
-  a.mem.w32(a.ptr(0), K().queues.add(std::make_shared<KEventQueue>(static_cast<u32>(size))));
+  const u32 id = K().queues.add(std::make_shared<KEventQueue>(static_cast<u32>(size)));
+  if (a.u64_(2)) K().register_queue_key(a.u64_(2), id);
+  a.mem.w32(a.ptr(0), id);
   return R(CELL_OK);
 }
 u64 sys_event_queue_destroy(Args& a) {
   auto q = K().queues.remove(a.u32_(0));
   if (!q) return R(CELL_ESRCH);
+  K().unregister_queue(a.u32_(0));
   q->kill();
   return R(CELL_OK);
 }

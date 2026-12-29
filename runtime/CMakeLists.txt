@@ -14,6 +14,10 @@ ps3_warnings(ps3rt_runtime)
 add_subdirectory(spu)
 target_link_libraries(ps3rt_runtime PUBLIC ps3rt_spu)
 
+# ATRAC3+ decoder (cellAtrac).
+add_subdirectory(audio/atrac3plus)
+target_link_libraries(ps3rt_runtime PUBLIC ps3rt_atrac3p)
+
 # Unit tests: one executable per tests/test_*.cpp.
 if(NOT DEFINED BUILD_TESTING OR BUILD_TESTING)
   file(GLOB PS3RT_TESTS CONFIGURE_DEPENDS tests/test_*.cpp)

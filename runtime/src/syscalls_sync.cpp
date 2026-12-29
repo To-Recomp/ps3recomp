@@ -166,7 +166,15 @@ u64 sys_event_queue_receive(Args& a) {
   if (!a.mem.is_mapped(a.ptr(1), 32)) return R(CELL_EFAULT);
   KEvent e;
   const s32 r = q->receive(e, a.u64_(2));
-  if (r == 0) put_event(a.mem, a.ptr(1), e);
+  if (r == 0) {
+    put_event(a.mem, a.ptr(1), e);
+    // lv2 also returns the event in r4..r7: the libsysmodule wrapper stores them into *event, and a game that issues the syscall itself
+    // (Tales of Xillia's audio thread) reads the payload there
+    a.ctx.r[4].u64 = e.source;
+    a.ctx.r[5].u64 = e.data1;
+    a.ctx.r[6].u64 = e.data2;
+    a.ctx.r[7].u64 = e.data3;
+  }
   return SR(r);
 }
 u64 sys_event_queue_tryreceive(Args& a) {

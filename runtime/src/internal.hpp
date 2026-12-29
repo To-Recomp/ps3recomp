@@ -29,6 +29,7 @@ void register_lib_gcm(Runtime&);            // cellGcmSys
 void register_lib_io(Runtime&);             // sys_io (pad, keyboard, mouse), cellAudio
 void register_lib_np(Runtime&);             // sceNp*, net libraries, SSL/HTTP
 void register_lib_misc(Runtime&);           // cellRtc, cellL10n
+void register_lib_atrac(Runtime&);          // cellAtrac (ATRAC3+ decoder)
 void register_lib_sync(Runtime&);           // cellSync, cellSpurs (aborts), codec libraries (abort)
 
 // printf-style formatting of a guest format string: arguments come from `va` (see format.cpp).

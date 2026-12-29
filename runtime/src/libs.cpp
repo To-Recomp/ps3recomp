@@ -10,6 +10,7 @@ void register_libs(Runtime& r) {
   register_lib_io(r);
   register_lib_np(r);
   register_lib_misc(r);
+  register_lib_atrac(r);
   register_lib_sync(r);
 }
 

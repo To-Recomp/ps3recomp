@@ -6,7 +6,7 @@ Front end (SELF-derived ELF/PRX loader, PPC64 + VMX recompiler, SPU), run-time (
 
 Bring your own game: nothing derived from a game is stored in this repository, and no decryption code or key is either. The player supplies an already decrypted game (see `docs/INPUT.md`).
 
-Regions: Tales of Symphonia Chronicles USA and Europe (also the Europe + Graces f bundle) the Japanese Unisonant Pack's Symphonia, and Tales of Xillia Europe (boots to its Options screen; ATRAC, the SPURS task join calls and the other regions are open); how to prepare each is in `docs/INPUT.md`, what was run in `docs/WINDOWS.md`.
+Regions: Tales of Symphonia Chronicles USA and Europe (also the Europe + Graces f bundle) the Japanese Unisonant Pack's Symphonia, and Tales of Xillia Europe (plays its opening movie and reaches the "Play as Jude?" choice of a new game, `scripts/routes/tox-eur-new-game-character.txt`; the scene after it does not advance yet, the other regions are untried); how to prepare each is in `docs/INPUT.md`, what was run in `docs/WINDOWS.md`.
 
 Status: loader, PPU front end and run-time in progress. See `CONTEXT.md` for the vocabulary and rules.
 

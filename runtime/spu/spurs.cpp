@@ -382,6 +382,29 @@ s32 SpursKernel::wait_workload_shutdown(u32 wid, const std::function<bool()>& ca
   return 0;
 }
 
+s32 SpursKernel::wait_task_exit(u32 ts, u32 id, bool block, u32* exit_code, const std::function<bool()>& cancelled) {
+  if (id >= kSpursMaxTask) return CELL_SPURS_TASK_ERROR_SRCH;
+  std::unique_lock<std::mutex> lk(m_);
+  for (;;) {
+    const bool exists = read_bits(ops_, ts + tsoff::enabled).test(id);
+    if (!exists) {
+      if (exit_code) *exit_code = ops_.rd32(ts + kTaskset2ExitCodes + 16 * id);
+      return 0;
+    }
+    if (!block) return CELL_SPURS_TASK_ERROR_AGAIN;
+    if (cancelled && cancelled()) return CELL_SPURS_TASK_ERROR_STAT;
+    timed_wait(cv_, lk, std::chrono::milliseconds(2));
+  }
+}
+
+u32 SpursKernel::task_count(u32 ts) {
+  std::lock_guard<std::mutex> lk(m_);
+  u32 n = 0;
+  const Bits b = read_bits(ops_, ts + tsoff::enabled);
+  for (u32 t = 0; t < kSpursMaxTask; t++) n += b.test(t) ? 1 : 0;
+  return n;
+}
+
 // ---- scheduling ----
 
 bool SpursKernel::has_work(const SpursWorkload& w) { return w.jq ? w.jq->pending() : has_work(w.taskset); }
@@ -749,6 +772,9 @@ s32 SpursKernel::Env::syscall(Spu& s, u32 num, u32 arg) {
       }
       if (s.ls_r32(kT_x2FD4) == 4 || s.ls_r32(kT_x2FC0) != 0 || s.ls_r32(kT_x2FC0 + 4) != 0)
         k->fatal("SPURS task exit with an exit code container is not implemented");
+      // the exit code the task left in its LS goes to the taskset (CellSpursTaskset2 keeps one per task) for cellSpursJoinTask2
+      if (task_id < kSpursMaxTask && k->ops_.rd32(taskset + tsoff::size) >= kTaskset2Size)
+        k->ops_.wr32(taskset + kTaskset2ExitCodes + 16 * task_id, s.ls_r32(kT_exitCode));
       process_request(s, REQ_DESTROY_TASK, nullptr, nullptr);
       switched = true;
       break;

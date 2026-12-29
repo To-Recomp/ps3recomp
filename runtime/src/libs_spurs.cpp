@@ -300,6 +300,19 @@ u64 cellSpursJoinTaskset(Args& a) {
   return E(rc == 0 ? 0 : (rc == static_cast<s32>(CELL_SPURS_POLICY_MODULE_ERROR_SRCH) ? CELL_SPURS_TASK_ERROR_SRCH : CELL_SPURS_TASK_ERROR_STAT));
 }
 
+// cellSpursDestroyTaskset2 (taskset): the taskset must have no task left; its workload is shut down and removed.
+u64 cellSpursDestroyTaskset2(Args& a) {
+  if (!a.ptr(0)) return E(CELL_SPURS_TASK_ERROR_NULL_POINTER);
+  if (a.ptr(0) & 127) return E(CELL_SPURS_TASK_ERROR_ALIGN);
+  auto o = spurs_of_taskset(a.ptr(0));
+  if (!o) return E(CELL_SPURS_TASK_ERROR_STAT);
+  if (o->k->task_count(a.ptr(0))) return E(CELL_SPURS_TASK_ERROR_BUSY);
+  const u32 wid = a.mem.r32(a.ptr(0) + tsoff::wid);
+  s32 rc = o->k->shutdown_workload(wid);
+  if (rc == 0) rc = o->k->wait_workload_shutdown(wid);
+  return E(rc == 0 ? 0 : (rc == static_cast<s32>(CELL_SPURS_POLICY_MODULE_ERROR_SRCH) ? CELL_SPURS_TASK_ERROR_SRCH : CELL_SPURS_TASK_ERROR_STAT));
+}
+
 // ---- tasks ----
 // CellSpursTaskAttribute (ps3rt layout, only this library reads it): +0 revision, +4 sdk, +8 elf, +0x10 lsPattern[4], +0x20 argument[4].
 // CellSpursTaskAttribute2: +0 revision, +4 sizeContext, +8 eaContext (u64), +0x10 lsPattern[4], +0x20 name ptr.
@@ -345,6 +358,38 @@ u64 cellSpursCreateTask2(Args& a) {
   if (rc == 0) a.mem.w32(a.ptr(1), id);
   return rc;
 }
+// cellSpursCreateTask2WithBinInfo (taskset, u32* id, const CellSpursTaskBinInfo*, const CellSpursTaskArgument*, u64 eaContext, const char* name, ...):
+// CellSpursTaskBinInfo { u64 eaElf; u32 sizeContext; u32 reserved; u8 lsPattern[16] }. [Roles read off the game's call site: the binary info is a
+// static table of {elf, context size, pattern}, the fourth register holds the 16 byte argument, the fifth the context area (0 for a task that
+// never yields), the sixth the task name.]
+u64 cellSpursCreateTask2WithBinInfo(Args& a) {
+  if (!a.ptr(0) || !a.ptr(1) || !a.ptr(2)) return E(CELL_SPURS_TASK_ERROR_NULL_POINTER);
+  if (a.ptr(0) & 127) return E(CELL_SPURS_TASK_ERROR_ALIGN);
+  auto o = spurs_of_taskset(a.ptr(0));
+  if (!o) return E(CELL_SPURS_TASK_ERROR_STAT);
+  const ea_t bi = a.ptr(2);
+  u32 pat[4], arg[4] = {}, id = 0;
+  read_words(a.mem, bi + 0x10, pat);
+  if (a.ptr(3)) read_words(a.mem, a.ptr(3), arg);
+  const u32 elf = a.mem.r32(bi + 4), size = a.mem.r32(bi + 8), ctx = a.u32_(4);
+  const u64 rc = start_task(o, a.ptr(0), &id, elf, ctx, size, ctx ? pat : nullptr, a.ptr(3) ? arg : nullptr);
+  if (rc == 0) a.mem.w32(a.ptr(1), id);
+  return rc;
+}
+// cellSpursJoinTask2 / cellSpursTryJoinTask2 (taskset, task id, s32* exitCode)
+u64 join_task2(Args& a, bool block) {
+  if (!a.ptr(0)) return E(CELL_SPURS_TASK_ERROR_NULL_POINTER);
+  if (a.ptr(0) & 127) return E(CELL_SPURS_TASK_ERROR_ALIGN);
+  auto o = spurs_of_taskset(a.ptr(0));
+  if (!o) return E(CELL_SPURS_TASK_ERROR_STAT);
+  u32 code = 0;
+  const s32 rc = o->k->wait_task_exit(a.ptr(0), a.u32_(1), block, &code, [] { return RT().kernel.shutting_down(); });
+  if (rc == 0 && a.ptr(2)) a.mem.w32(a.ptr(2), code);
+  return E(static_cast<u32>(rc));
+}
+u64 cellSpursJoinTask2(Args& a) { return join_task2(a, true); }
+u64 cellSpursTryJoinTask2(Args& a) { return join_task2(a, false); }
+
 u64 _cellSpursTaskAttributeInitialize(Args& a) {
   // (attr, revision, sdkVersion, elf, context*, argument*, ...)   [roles read off the game's call site: context* points at
   // { eaContext, sizeContext, lsPattern*, ... }, argument* at the 16 byte task argument]
@@ -1108,6 +1153,10 @@ void register_lib_spurs(Runtime& r) {
   HLE_ADD(h, S, cellSpursJoinTaskset);
   HLE_ADD(h, S, cellSpursCreateTask);
   HLE_ADD(h, S, cellSpursCreateTask2);
+  HLE_ADD(h, S, cellSpursCreateTask2WithBinInfo);
+  HLE_ADD(h, S, cellSpursJoinTask2);
+  HLE_ADD(h, S, cellSpursTryJoinTask2);
+  HLE_ADD(h, S, cellSpursDestroyTaskset2);
   HLE_ADD(h, S, cellSpursCreateTaskWithAttribute);
   HLE_ADD(h, S, _cellSpursTaskAttributeInitialize);
   HLE_ADD(h, S, _cellSpursTaskAttribute2Initialize);

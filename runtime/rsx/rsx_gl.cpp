@@ -1295,8 +1295,8 @@ bool GlBackend::draw(const RegFile& rf, const DrawBatch& b, u32 vp_generation, s
                        rf.get(NV4097_SET_DEPTH_FUNC), rf.get(NV4097_SET_DEPTH_MASK) & 1, rf.get(NV4097_SET_ALPHA_TEST_ENABLE) & 1, rf.get(NV4097_SET_CULL_FACE_ENABLE) & 1, rf.get(NV4097_SET_ZMIN_MAX_CONTROL), rf.get(NV4097_SET_FRONT_FACE), rf.get(NV4097_SET_CULL_FACE));
     for (u32 i = 0; i < 16; ++i)
       if ((fs.info.tex_used & (1u << i)) && n < static_cast<int>(sizeof line) - 120)
-        n += std::snprintf(line + n, sizeof line - n, "tex%u[%s fmt 0x%X %ux%u loc %u @0x%X pitch %u remap 0x%X] ", i, tex[i].enabled ? "on" : "OFF", tex[i].format, tex[i].width,
-                           tex[i].height, tex[i].location, tex[i].offset, tex[i].pitch, tex[i].remap);
+        n += std::snprintf(line + n, sizeof line - n, "tex%u[%s fmt 0x%X %ux%ux%u dim %u mips %u loc %u @0x%X pitch %u remap 0x%X] ", i, tex[i].enabled ? "on" : "OFF", tex[i].format, tex[i].width,
+                           tex[i].height, tex[i].depth, tex[i].dim, tex[i].mips, tex[i].location, tex[i].offset, tex[i].pitch, tex[i].remap);
     std::fprintf(stderr, "%s\n", line);
     static const bool verts = [] {
       const char* e = std::getenv("PS3RT_RSX_LOG");
@@ -1314,7 +1314,7 @@ bool GlBackend::draw(const RegFile& rf, const DrawBatch& b, u32 vp_generation, s
   {  // PS3RT_RSX_DUMP_FRAME=<n> with PS3RT_RSX_DUMP=<dir>: every colour surface after each draw of flip number n
     static const long frame_n = std::getenv("PS3RT_RSX_DUMP_FRAME") ? std::atol(std::getenv("PS3RT_RSX_DUMP_FRAME")) : -1;
     static const char* dir = std::getenv("PS3RT_RSX_DUMP");
-    // PS3RT_RSX_DUMP_DRAWS=<lo>-<hi>: only the draws of the frame whose position in it (0 = first) lies in the range
+    // PS3RT_RSX_DUMP_TEXONLY=1: no colour surfaces, only the textures. PS3RT_RSX_DUMP_DRAWS=<lo>-<hi>: only the draws of the frame whose position in it (0 = first) lies in the range
     static const std::pair<u64, u64> range = [] {
       const char* e = std::getenv("PS3RT_RSX_DUMP_DRAWS");
       unsigned long long lo = 0, hi = ~0ull;
@@ -1330,16 +1330,31 @@ bool GlBackend::draw(const RegFile& rf, const DrawBatch& b, u32 vp_generation, s
     if (dir && in_frame >= range.first && in_frame <= range.second && ((frame_n >= 0 && static_cast<long>(frame_epoch_) - 1 == frame_n) || draw_dump_armed_)) {
       char tag[64];
       std::snprintf(tag, sizeof tag, "draw%06llu", static_cast<unsigned long long>(d.draws));
-      dump_surfaces(dir, tag);
+      static const bool tex_only = std::getenv("PS3RT_RSX_DUMP_TEXONLY") != nullptr;  // only the textures: a frame has hundreds of draws
+      if (!tex_only) dump_surfaces(dir, tag);
       // the 2D textures the draw samples, once each (PNG, level 0, as the host sees them after decoding)
       for (u32 u = 0; u < 16; ++u) {
-        if (!(fs.info.tex_used & (1u << u)) || !tex[u].enabled || tex[u].dim != 2 || tex[u].cube || d.surface_for_texture(tex[u])) continue;
+        if (!(fs.info.tex_used & (1u << u)) || !tex[u].enabled || (tex[u].dim != 2 && tex[u].dim != 3) || tex[u].cube || d.surface_for_texture(tex[u])) continue;
         char name[256];
         std::snprintf(name, sizeof name, "%s/tex_%u_%X_%ux%u.png", dir, tex[u].location, tex[u].offset, tex[u].width, tex[u].height);
         if (FILE* have = std::fopen(name, "rb")) { std::fclose(have); continue; }
         std::string terr;
         TexEntry* e = d.get_texture(tex[u], terr);
-        if (!e || e->target != GL_TEXTURE_2D) continue;
+        if (e && e->target == GL_TEXTURE_3D) {  // a volume: its slices one below the other, level 0
+          FramePixels f;
+          f.width = tex[u].width;
+          f.height = tex[u].height * tex[u].depth;
+          f.rgba.resize(static_cast<size_t>(f.width) * f.height * 4);
+          d.gl.glBindTexture(GL_TEXTURE_3D, e->tex);
+          d.gl.glPixelStorei(GL_PACK_ALIGNMENT, 1);
+          d.gl.glGetTexImage(GL_TEXTURE_3D, 0, GL_RGBA, GL_UNSIGNED_BYTE, f.rgba.data());
+          write_png(name, f.width, f.height, f.rgba.data(), terr);
+          continue;
+        }
+        if (!e || e->target != GL_TEXTURE_2D) {
+          std::fprintf(stderr, "[rsx dump] texture %u @0x%X not dumped: %s\n", u, tex[u].offset, e ? "not a 2D texture" : terr.c_str());
+          continue;
+        }
         FramePixels f;
         f.width = tex[u].width;
         f.height = tex[u].height;

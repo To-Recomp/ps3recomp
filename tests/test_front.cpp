@@ -34,7 +34,7 @@ static void pstr(std::vector<uint8_t>& b, size_t o, const char* s) { std::memcpy
 static const uint32_t kCode[] = {
     0x48000009, 0x4E800020,                                                                         // 0x100 A: bl B ; blr
     0x38600007, 0x4E800020,                                                                         // 0x108 B: li 3,7 ; blr
-    0x2B830002, 0x419D0038, 0x81628000, 0x546916BA, 0x7C09582E, 0x7C0007B4, 0x7C005A14, 0x7C0903A6, 0x4E800420, // 0x110 D: switch on r3 (0..2)
+    0x2B830002, 0x419D0038, 0x81628000, 0x546916BA, 0x7C0B482E, 0x7C0007B4, 0x7C005A14, 0x7C0903A6, 0x4E800420, // 0x110 D: switch on r3 (0..2); the table base r11 is the RA of the lwzx
     0x3860000A, 0x4E800020, 0x38600014, 0x4E800020, 0x3860001E, 0x4E800020, 0x3860FFFF, 0x4E800020, // cases, default
     0x39800000, 0x658C0000, 0x818C0000, 0xF8410028, 0x800C0000, 0x804C0004, 0x7C0903A6, 0x4E800420  // 0x154 C: import thunk
 };

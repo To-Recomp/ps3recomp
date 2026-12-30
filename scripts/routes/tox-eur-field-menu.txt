@@ -1,0 +1,56 @@
+# Tales of Xillia (PS3, Europe, BLES01815): from the logos to the first playable field, then a walk and the main menu. Same start as
+# tox-eur-new-game-character.txt (Options screen, START, skip the opening movie, choose Jude, Yes), then CROSS closes the tutorial window ("Press
+# (the Navi Button)...") and Jude is under control in Fennmont - Talim Medical School - Teaching Wing (compass in the top left, area name banner).
+# The left stick walks him up, right, down and left; TRIANGLE opens the main menu (Items, Artes, Equipment, Strategy, Event List, Library, System).
+# Verdict: the field was seen (sig field), the walk ran and the main menu was seen (sig menu): both waitfor calls return before their timeout (exit code 0).
+# Run: ps3-run <PS3_GAME> --headless --user-dir <dir> --script this-file --exit-after 600     (wall-clock seconds: the movie is not accelerated)
+sig options 2 040500010000050e0101010906060804000915171f120b0201091614161309040607131a19101007060708100c0d140a0611140e070c0b0c04010605070a0e0c
+sig charsel 4 2227253e3f2c2b221d220e0b0d102518316e616b6d5d6e2d203e535d67473f1b080823393a1e08080405240f1a0d060405162611190f170506051b1211140506
+sig playasjude 4 0b3822182914160b0a185853793b0a0a0a0e2d5770400b0a0a0b11203e2c0a090a0f170c17280a0a0b0c0d0c272c0b0b130e0e0d414c120c200f0f10354a120b
+sig field 8 121a1614171412191917261e16161318130b37361919131915192e19171b1319171a2332191c141917191e261a1c141917181c241b1c131917171c1e191b1318
+sig menu 4 080304060603040a1c140315050509030a140316120c0402101a020b040202020e14060804030204030104090504030501000506080906060100070c0c080606
+autoshot shots/auto 10
+waitfor options timeout 120
+mark options
+shot shots/01-options.png
+press START 0.3
+wait 3
+tap CROSS 0.2 1.0 for 6
+wait 20
+press START 0.2
+wait 1.5
+press DOWN 0.2
+wait 1
+press CROSS 0.2
+tap CROSS 0.2 1.2 until charsel timeout 120
+mark charsel
+shot shots/02-character-select.png
+press RIGHT 0.3
+wait 2
+press LEFT 0.3
+wait 2
+press CROSS 0.3
+waitfor playasjude timeout 30
+mark playasjude
+shot shots/03-play-as-jude.png
+press CROSS 0.3
+wait 30
+tap CROSS 0.2 1.5 for 40
+waitfor field timeout 30
+mark field
+shot shots/04-field.png
+stick 128 0 4
+wait 1
+shot shots/05-up.png
+stick 255 128 3
+wait 1
+stick 128 255 4
+wait 1
+stick 0 128 3
+wait 1
+shot shots/06-walked.png
+press TRIANGLE 0.2
+waitfor menu timeout 30
+mark menu
+shot shots/07-main-menu.png
+quit

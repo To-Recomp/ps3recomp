@@ -10,6 +10,7 @@
 //   at SEC | wait SEC                         wait until the clock reaches SEC | for SEC (flip-seconds with --pad-clock flips, else wall seconds)
 //   press BTN HOLD                            hold a button for HOLD, release
 //   stick LX LY HOLD                          left stick (0..255) for HOLD, then centred
+//   rstick LX LY HOLD                         right stick (0..255) for HOLD, then centred (the camera of most games)
 //   walk LX LY until [!]A[,B..] timeout SEC   hold the left stick (0..255, 128 = centre) until the frame matches one of the screens (`!`: none of them), then centre it
 //   patrol SEC LX LY [LX LY ..] until [!]A[,B..] timeout SEC
 //                                             like walk, but the stick takes each direction in turn for SEC (the list repeats): a search for something that
@@ -70,7 +71,7 @@ struct Condition {
 };
 
 struct Step {
-  enum Kind { At, Wait, Press, Stick, Walk, Patrol, Tap, WaitFor, Poke, Shot, Mark, AutoShot, Retry, EndRetry, Quit } kind = At;
+  enum Kind { At, Wait, Press, Stick, RStick, Walk, Patrol, Tap, WaitFor, Poke, Shot, Mark, AutoShot, Retry, EndRetry, Quit } kind = At;
   int line = 0;
   double seconds = 0;          // at / wait time; press / stick / tap hold
   double every = 0, timeout = 0;

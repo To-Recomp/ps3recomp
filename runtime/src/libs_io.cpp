@@ -70,6 +70,11 @@ u64 cellPadGetData(Args& a) {
       s.left_x = ss & 0xFF;
       s.left_y = (ss >> 8) & 0xFF;
     }
+    const s32 rs = direct ? Runtime::get().script_rstick.load(std::memory_order_relaxed) : -1;
+    if (rs >= 0) {
+      s.right_x = rs & 0xFF;
+      s.right_y = (rs >> 8) & 0xFF;
+    }
     for (const auto& e : Runtime::get().cfg.pad_script) {
       if (t < e.start || t >= e.start + e.hold) continue;
       if (e.stick) {

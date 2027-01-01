@@ -13,8 +13,10 @@ jobs:
         include:
           - name: Linux
             os: ubuntu-latest
+            asset: linux-x86_64
           - name: Windows (MSVC)
             os: windows-latest
+            asset: windows-x86_64
     steps:
       - uses: actions/checkout@v4
       - name: Configure
@@ -23,3 +25,44 @@ jobs:
         run: cmake --build build --config Release -j4
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure
+      - name: Package
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          name="ps3recomp-${GITHUB_REF_NAME}-${{ matrix.asset }}"
+          mkdir -p "dist/$name/bin"
+          for t in ps3-gen ps3-info ppu-dis ps3-run; do
+            f=$(find build -type f \( -name "$t" -o -name "$t.exe" \) | head -n 1)
+            [ -n "$f" ] || { echo "missing $t" >&2; exit 1; }
+            cp "$f" "dist/$name/bin/"
+          done
+          cp -r scripts docs config packaging tools README.md LICENSE DCO "dist/$name/"
+          cd dist
+          if [ "$RUNNER_OS" = Windows ]; then 7z a -tzip "$name.zip" "$name" > /dev/null
+          else tar -czf "$name.tar.gz" "$name"; fi
+          rm -rf "$name"
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/*
+  release:
+    name: Publish release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS
+          case "$GITHUB_REF_NAME" in *-*) pre=--prerelease ;; *) pre= ;; esac
+          gh release create "$GITHUB_REF_NAME" $pre --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes *

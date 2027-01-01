@@ -192,7 +192,7 @@ struct GlBackend::Impl {
     Surface* depth = nullptr;
     u32 w = 0, h = 0;  // size of the host surfaces: the logical size times the sample counts below
     u32 lw = 0, lh = 0;  // logical size: what the guest's viewport, scissor and clear rectangle are in
-    u32 sx = 1, sy = 1;  // samples per pixel across and down (antialiasing 2x: 2x1, 4x: 2x2): rendered as that many pixels
+    u32 sx = 1;  // samples per pixel across (2 for every antialiasing mode, none down): rendered as that many pixels
     int ncolor = 0;
   };
   bool bind_targets(const RegFile& rf, const SurfaceConfig& sc, Targets& t, std::string& err);
@@ -455,13 +455,22 @@ bool GlBackend::Impl::bind_targets(const RegFile& rf, const SurfaceConfig& sc, T
   const bool swz = sc.type == SURF_TYPE_SWIZZLE;
   t.lw = swz ? 1u << sc.log2w : sc.width;
   t.lh = swz ? 1u << sc.log2h : sc.height;
-  // A multisampled surface keeps its samples side by side (pitch and height cover them all) and the game reads them back as a texture of
-  // that many texels. They are rendered here as that many pixels (supersampling), so the texture is the surface itself.
+  // A multisampled surface keeps its samples side by side: pitch and texture width double, the height stays. The game reads the surface back as a
+  // texture of that many texels (2560x720 for a 1280x720 surface in every antialiasing mode, 4x included: Tales of Xillia reads its 4x surface
+  // that way and keeps other data right after the 2560x720 rows). The samples are rendered as that many pixels (supersampling), so the texture is
+  // the surface itself.
   t.sx = sc.antialias == 0 ? 1 : 2;
-  t.sy = sc.antialias >= 2 ? 2 : 1;
   if (sc.antialias > 3) note_once("surface antialiasing mode " + std::to_string(sc.antialias) + " is not known");
+  if (const char* e = std::getenv("PS3RT_RSX_LOG"); e && std::strstr(e, "surface")) {  // one line per change of the surface setup
+    static u64 last = 0;
+    const u64 sig = (static_cast<u64>(sc.antialias) << 56) ^ (static_cast<u64>(sc.width) << 40) ^ (static_cast<u64>(sc.height) << 24) ^ (static_cast<u64>(sc.type) << 20) ^ sc.color_format ^ (static_cast<u64>(sc.depth_format) << 8);
+    if (sig != last) {
+      last = sig;
+      std::fprintf(stderr, "[rsx surface] setup clip %ux%u antialias %u type %u colour fmt %u depth fmt %u\n", sc.width, sc.height, sc.antialias, sc.type, sc.color_format, sc.depth_format);
+    }
+  }
   t.w = t.lw * t.sx;
-  t.h = t.lh * t.sy;
+  t.h = t.lh;
   if (sc.type != SURF_TYPE_PITCH && sc.type != SURF_TYPE_SWIZZLE) {
     err = "surface type " + std::to_string(sc.type) + " is neither pitch nor swizzle";
     return false;
@@ -888,7 +897,7 @@ void GlBackend::Impl::apply_state(const RegFile& rf, const SurfaceConfig& sc, co
   const u32 sh = rf.get(NV4097_SET_SCISSOR_HORIZONTAL), sv = rf.get(NV4097_SET_SCISSOR_VERTICAL);
   gl.glEnable(GL_SCISSOR_TEST);
   {
-    u32 x = (sh & 0xFFFF) * t.sx, w = (sh >> 16) * t.sx, y = (sv & 0xFFFF) * t.sy, h = (sv >> 16) * t.sy;
+    u32 x = (sh & 0xFFFF) * t.sx, w = (sh >> 16) * t.sx, y = sv & 0xFFFF, h = sv >> 16;
     if (x > t.w) x = t.w;
     if (y > t.h) y = t.h;
     w = std::min(w, t.w - x);
@@ -1004,7 +1013,7 @@ void GlBackend::clear(const RegFile& rf, u32 arg) {
   // clear rectangle (when set) narrows the scissor
   const u32 ch = rf.get(NV4097_SET_CLEAR_RECT_HORIZONTAL), cv = rf.get(NV4097_SET_CLEAR_RECT_VERTICAL);
   if (ch || cv) {
-    const u32 x = (ch & 0xFFFF) * t.sx, w = (ch >> 16) * t.sx, y = (cv & 0xFFFF) * t.sy, h = (cv >> 16) * t.sy;
+    const u32 x = (ch & 0xFFFF) * t.sx, w = (ch >> 16) * t.sx, y = cv & 0xFFFF, h = cv >> 16;
     if (w && h) gl.glScissor(x, y, std::min(w, t.w - std::min(x, t.w)), std::min(h, t.h - std::min(y, t.h)));
   }
   for (int i = 0; i < 4; ++i) {

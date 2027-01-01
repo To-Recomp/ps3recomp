@@ -160,7 +160,7 @@ surfaceless EGL context. No GL header or loader library is needed: functions are
 
 **Fails loudly** (log + `abort()`, with the method, value or opcode named): unsupported surface or texture formats, VP CAL/RET/PSH/POP/BRA, unknown FP/VP opcodes, bad guest addresses,
 unknown primitive types, invalid FIFO words (reported and skipped), method numbers outside the NV tables. Known methods with a non-default value that are accepted but not
-emulated are logged once: multisampled surfaces (rendered with one sample), surface clip origin and window offset (not applied), depth bounds, polygon stipple, signed blend
+emulated are logged once: multisampled surfaces (rendered as two samples side by side), surface clip origin and window offset (not applied), depth bounds, polygon stipple, signed blend
 equations and convolution texture filters (nearest neighbours rendered), different front/back polygon modes, every method listed in the name table that has no implementation. Tiling and zcull regions are accepted and ignored.
 Occlusion queries return "visible"; zcull statistics return 0.
 

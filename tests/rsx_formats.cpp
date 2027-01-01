@@ -262,6 +262,25 @@ int main() {
     CHECK_EQ(blue(12, 0), blue_expect(3));
     CHECK_EQ(blue(0, 4), blue_expect(4));    // row 1 starts at memory block 4
     CHECK_EQ(blue(12, 4), blue_expect(7));
+
+    // A compressed volume is in the NVIDIA VTC layout (4 slices interleaved block by block): 8x4x4 = 2 blocks per slice, memory order
+    // is block 0 of slices 0..3, then block 1 of slices 0..3. Block memory index n has blue field n.
+    u8 vtc[8 * 8] = {};
+    for (int n = 0; n < 8; ++n) {
+      vtc[n * 8 + 0] = static_cast<u8>(n);
+      vtc[n * 8 + 2] = static_cast<u8>(n);
+    }
+    TexDesc vd;
+    vd.format = TEX_DXT1; vd.dim = 3; vd.width = 8; vd.height = 4; vd.depth = 4; vd.linear = false;
+    const auto lv = texture_layout(vd);
+    DecodedImage imv;
+    CHECK(decode_texture_level(vd, lv[0], vtc, imv, err));
+    auto vblue = [&](u32 x, u32 z) { return static_cast<u32>(imv.data[((z * 4 + 0) * 8 + x) * 4 + 2]); };
+    auto vexpect = [](u32 n) { return (n << 3) | (n >> 2); };
+    CHECK_EQ(vblue(0, 0), vexpect(0));  // block 0, slice 0
+    CHECK_EQ(vblue(0, 3), vexpect(3));  // block 0, slice 3
+    CHECK_EQ(vblue(4, 0), vexpect(4));  // block 1, slice 0
+    CHECK_EQ(vblue(4, 2), vexpect(6));  // block 1, slice 2
   }
 
   // ---- vertex attributes ----

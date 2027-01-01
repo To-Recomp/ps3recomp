@@ -1,5 +1,6 @@
 // sysPrxForUser: user-space part of the lv2 library (lwmutex, lwcond, thread helpers with TLS, process, prx, malloc helpers) and
 // the generic forwarding of library functions that are plain syscall wrappers.
+#include <algorithm>
 #include <cstring>
 
 #include "libs.hpp"
@@ -255,6 +256,38 @@ u64 sys_prx_stop_module(Args& a) {
 u64 sys_prx_register_library(Args&) { return R(CELL_OK); }
 u64 sys_prx_get_module_id_by_name(Args& a) { return find_syscall(496)(a); }
 
+// ---- SPU image library: wrappers of _sys_spu_image_import / _sys_spu_image_close ----
+
+SyscallFn syscall_by_name(const char* name) {
+  for (u32 n = 1; n < 1024; ++n)
+    if (std::strcmp(syscall_name(n), name) == 0) return find_syscall(n);
+  return nullptr;
+}
+// Size of an SPU ELF in memory: the end of the furthest program header, section header table or segment.
+u32 spu_elf_size(const Memory& m, ea_t p) {
+  if (!m.is_mapped(p, 0x34)) return 0;
+  u32 end = std::max<u32>(m.r32(p + 28) + 32u * m.r16(p + 44), m.r32(p + 32) + 40u * m.r16(p + 48));
+  const u32 phoff = m.r32(p + 28), phentsize = m.r16(p + 42), phnum = m.r16(p + 44);
+  for (u32 i = 0; i < phnum; i++) {
+    const ea_t ph = p + phoff + i * phentsize;
+    if (!m.is_mapped(ph, 32)) return 0;
+    end = std::max(end, m.r32(ph + 4) + m.r32(ph + 16));
+  }
+  return end;
+}
+u64 sys_spu_image_import(Args& a) {
+  // (sys_spu_image*, const void* elf, u32 type)
+  const SyscallFn fn = syscall_by_name("_sys_spu_image_import");
+  if (!fn) return R(CELL_ENOSYS);
+  a.ctx.r[5].u64 = spu_elf_size(a.mem, a.ptr(1));
+  a.ctx.r[6].u64 = a.u32_(2);
+  return fn(a);
+}
+u64 sys_spu_image_close(Args& a) {
+  const SyscallFn fn = syscall_by_name("_sys_spu_image_close");
+  return fn ? fn(a) : R(CELL_ENOSYS);
+}
+
 // ---- abort entries ----
 // (registered with add_abort below)
 
@@ -340,6 +373,8 @@ void register_lib_sysprx(Runtime& r) {
   HLE_ADD(h, L1, sys_prx_stop_module);
   HLE_ADD(h, L1, sys_prx_register_library);
   HLE_ADD(h, L1, sys_prx_get_module_id_by_name);
+  HLE_ADD(h, L1, sys_spu_image_import);
+  HLE_ADD(h, L1, sys_spu_image_close);
   h.add(L1, "sys_prx_unload_module", hle_thunk<ret_ok>);
   h.add(L1, "_sys_process_atexitspawn", hle_thunk<ret_ok>);
   h.add(L1, "_sys_process_at_Exitspawn", hle_thunk<ret_ok>);

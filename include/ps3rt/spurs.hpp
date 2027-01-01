@@ -33,6 +33,7 @@ enum : u32 {
 
 enum : u32 {
   kSpursMaxTask = 128, kTaskTop = 0x3000, kTaskBottom = 0x40000, kTasksetSize = 0x1900, kTaskset2Size = 0x2900,
+  kTaskset2ExitCodes = 0x1980,  // CellSpursTaskset2::task_exit_code[128], 16 bytes each, the exit code in the first word
   kTasksetPmEntry = 0xA00, kTasksetPmSyscall = 0xA70, kSpursKernelSelectWorkload = 0x290, kSpursKernelExit = 0x808,
   kSpursMaxWorkload = 16, kSpursSize = 4096, kSpursSize2 = 8192, kSpursMaxSpu = 8,
 };
@@ -140,6 +141,12 @@ class SpursKernel {
   s32 shutdown_workload(u32 wid);
   // Blocks until the workload has shut down. STAT when no shutdown was requested.
   s32 wait_workload_shutdown(u32 wid, const std::function<bool()>& cancelled = {});
+  // cellSpursJoinTask2 / TryJoinTask2: waits (block) or checks for the exit of task `id` of a taskset and returns its exit code (stored by the
+  // task's exit at +0x1980 + 16 * id of a CellSpursTaskset2). SRCH when the task does not exist; AGAIN when it has not exited and block is false;
+  // STAT when `cancelled` ends the wait.
+  s32 wait_task_exit(u32 taskset_ea, u32 id, bool block, u32* exit_code, const std::function<bool()>& cancelled = {});
+  // Number of tasks of the taskset that exist (created and not exited).
+  u32 task_count(u32 taskset_ea);
   bool has_workloads();
   // New work is available (a task was started or signalled).
   void wake();

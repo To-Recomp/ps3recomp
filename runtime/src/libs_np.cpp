@@ -17,14 +17,38 @@ u64 ret_ok(Args&) { return R(CELL_OK); }
 
 u64 sceNpInit(Args&) { return R(CELL_OK); }
 u64 sceNpTerm(Args&) { return R(CELL_OK); }
-u64 sceNpDrmIsAvailable(Args&) { return R(CELL_OK); }  // disc content needs no licence file
-u64 sceNpDrmIsAvailable2(Args&) { return R(CELL_OK); }
+// (k_licensee*, drm_path): content that is there needs no licence file here. A path that does not exist is content the player does not own
+// (a DLC that is not installed): the file system error comes back, as on the console, and the game reads it as "no such DLC" (any other
+// error code makes Tales of Xillia stop with its DLC error screen).
+constexpr u32 SCE_NP_DRM_ERROR_INVALID_PARAM = 0x80029502;
+u64 sceNpDrmIsAvailable(Args& a) {
+  if (!a.ptr(1)) return R(SCE_NP_DRM_ERROR_INVALID_PARAM);
+  FsStat st;
+  const std::string path = a.mem.read_cstr(a.ptr(1), 1024);
+  const u32 rc = RT().vfs.stat(path, &st);
+  log(LogLevel::Info, "sceNpDrmIsAvailable('%s') -> 0x%08x", path.c_str(), rc);
+  return R(rc);
+}
+u64 sceNpDrmIsAvailable2(Args& a) { return sceNpDrmIsAvailable(a); }
 u64 sceNpManagerGetStatus(Args& a) {
   if (a.ptr(0) && a.mem.is_mapped(a.ptr(0), 4)) a.mem.w32(a.ptr(0), 0);  // SCE_NP_MANAGER_STATUS_OFFLINE
   return R(CELL_OK);
 }
 
+u64 sceNpManagerGetContentRatingFlag(Args& a) {
+  // (s32* state, s32* age): the content rating restriction is off
+  if (a.ptr(0) && a.mem.is_mapped(a.ptr(0), 4)) a.mem.w32(a.ptr(0), 0);
+  if (a.ptr(1) && a.mem.is_mapped(a.ptr(1), 4)) a.mem.w32(a.ptr(1), 0);
+  return R(CELL_OK);
+}
+u64 sceNpCommerce2Init(Args&) { return R(CELL_OK); }
+constexpr u32 kNpOffline = 0x80029003;  // an error: there is no PSN and no store (the SDK's exact code for this call is not known here)
+u64 sceNpCommerce2ExecuteStoreBrowse(Args&) { return R(kNpOffline); }
+
 // ---- cellNetCtl ----
+
+constexpr u32 kNetCtlNoDialog = 0x80130105;  // an error: the console is never connected, there is no network dialog (exact SDK code not known here)
+u64 cellNetCtlNetStartDialog(Args&) { return R(kNetCtlNoDialog); }
 
 u64 cellNetCtlGetState(Args& a) {
   if (a.ptr(0) && a.mem.is_mapped(a.ptr(0), 4)) a.mem.w32(a.ptr(0), 0);  // CELL_NET_CTL_STATE_Disconnected
@@ -188,6 +212,9 @@ void register_lib_np(Runtime& r) {
   HLE_ADD(h, NP, sceNpDrmIsAvailable);
   HLE_ADD(h, NP, sceNpDrmIsAvailable2);
   HLE_ADD(h, NP, sceNpManagerGetStatus);
+  HLE_ADD(h, NP, sceNpManagerGetContentRatingFlag);
+  HLE_ADD(h, "sceNpCommerce2", sceNpCommerce2Init);
+  HLE_ADD(h, "sceNpCommerce2", sceNpCommerce2ExecuteStoreBrowse);
   const char* TR = "sceNpTrophy";
   HLE_ADD(h, TR, sceNpTrophyInit);
   HLE_ADD(h, TR, sceNpTrophyCreateContext);
@@ -199,9 +226,12 @@ void register_lib_np(Runtime& r) {
   h.add(TR, "sceNpTrophyTerm", hle_thunk<ret_ok>);
   h.add(TR, "sceNpTrophyDestroyContext", hle_thunk<ret_ok>);
   h.add(TR, "sceNpTrophyDestroyHandle", hle_thunk<ret_ok>);
+  h.add(TR, "sceNpTrophyAbortHandle", hle_thunk<ret_ok>);
   h.add("cellNetCtl", "cellNetCtlInit", hle_thunk<ret_ok>);
   h.add("cellNetCtl", "cellNetCtlTerm", hle_thunk<ret_ok>);
   HLE_ADD(h, "cellNetCtl", cellNetCtlGetState);
+  h.add("cellNetCtl", "cellNetCtlNetStartDialogLoadAsync", hle_thunk<cellNetCtlNetStartDialog>);
+  h.add("cellNetCtl", "cellNetCtlNetStartDialogUnloadAsync", hle_thunk<cellNetCtlNetStartDialog>);
   for (const char* n : {"cellHttpInit", "cellHttpCreateClient", "cellHttpCreateTransaction", "cellHttpSendRequest", "cellHttpEnd"})
     h.add_abort("cellHttp", n, "HTTP is not available: the console is not connected");
   for (const char* n : {"cellSslInit", "cellSslEnd", "cellSslCertificateLoader"})

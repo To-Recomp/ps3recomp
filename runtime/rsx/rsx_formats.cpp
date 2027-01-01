@@ -208,7 +208,15 @@ bool decode_texture_level(const TexDesc& d, const TexSubLayout& l, const u8* src
   const u32 bw = (w + fi.block_texels - 1) / fi.block_texels, bh = fi.block_texels == 4 ? (h + 3) / 4 : h;
   // address of block (bx, by, bz) of this level
   // Compressed formats ignore the swizzle flag: their blocks are always in row order (a swizzled DXT texture has no row padding).
+  // A block compressed volume (depth > 1, power of two width and height) is in the NVIDIA VTC layout: the blocks of 4 consecutive slices are
+  // interleaved (block i of slice z of a group of 4 is at 4 * i + z); a last group of fewer than 4 slices interleaves just those.
+  const bool vtc = fi.compressed && dp > 1 && !(w & (w - 1)) && !(h & (h - 1));
   auto blk = [&](u32 bx, u32 by, u32 bz) -> const u8* {
+    if (vtc) {
+      const size_t i = static_cast<size_t>(by) * bw + bx, plane = static_cast<size_t>(bw) * bh, full = (dp >> 2) * 4;
+      const size_t block = bz < full ? (bz >> 2) * plane * 4 + i * 4 + (bz & 3) : full * plane + i * (dp - full) + (bz - full);
+      return src + block * fi.block_bytes;
+    }
     if (d.linear || fi.compressed) return src + (static_cast<size_t>(bz) * bh + by) * l.pitch + static_cast<size_t>(bx) * fi.block_bytes;
     return src + static_cast<size_t>(morton_index(bx, by, bz, bw, bh, dp)) * fi.block_bytes;
   };

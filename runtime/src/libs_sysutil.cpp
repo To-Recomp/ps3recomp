@@ -4,6 +4,7 @@
 #include <ctime>
 
 #include "libs.hpp"
+#include "watch.hpp"
 
 namespace ps3rt {
 
@@ -81,6 +82,17 @@ u64 cellSysutilCheckCallback(Args& a) {
       call_guest(a.ctx, p.func, p.a0, p.a1, p.a2, p.a3, p.a4);
     }
   }
+  return R(CELL_OK);
+}
+
+// The system music player (XMB background music) is never playing here: the game keeps its own music.
+u64 cellSysutilEnableBgmPlayback(Args&) { return R(CELL_OK); }
+u64 cellSysutilDisableBgmPlayback(Args&) { return R(CELL_OK); }
+u64 cellSysutilGetBgmPlaybackStatus(Args& a) {
+  // CellSysutilBgmPlaybackStatus { u8 playbackState (1 = stopped); u8 enabled (0); u8 contentId[16]; u8 fadeRatio; u8 padding[1] }
+  if (!a.ptr(0) || !a.mem.is_mapped(a.ptr(0), 20)) return R(CELL_EFAULT);
+  a.mem.fill(a.ptr(0), 0, 20);
+  a.mem.w8(a.ptr(0), 1);
   return R(CELL_OK);
 }
 
@@ -348,7 +360,8 @@ u64 cellMsgDialogOpen2(Args& a) {
   const std::string msg = a.mem.read_cstr(a.ptr(1), 512);
   const u32 button_type = (type >> 4) & 7;
   const s32 button = button_type == 1 ? 1 /*YES*/ : button_type == 2 ? 1 /*OK*/ : -1 /*NONE*/;
-  log(LogLevel::Info, "cellMsgDialogOpen2: \"%s\" -> auto %s", msg.c_str(), button_type == 1 ? "YES" : button_type == 2 ? "OK" : "(no button)");
+  log(LogLevel::Info, "cellMsgDialogOpen2: \"%s\" -> auto %s\n%s", msg.c_str(), button_type == 1 ? "YES" : button_type == 2 ? "OK" : "(no button)",
+      guest_backtrace(a.mem, &a.ctx).c_str());
   {
     std::lock_guard<std::mutex> lk(g_dlg.m);
     if (g_dlg.open) return R(0x8002b305);  // CELL_MSGDIALOG_ERROR_BUSY?? (not defined in the public header; dialog already open)
@@ -409,6 +422,9 @@ void register_lib_sysutil(Runtime& r) {
   HLE_ADD(h, S, cellSysutilCheckCallback);
   HLE_ADD(h, S, cellSysutilGetSystemParamInt);
   HLE_ADD(h, S, cellSysutilGetSystemParamString);
+  HLE_ADD(h, S, cellSysutilEnableBgmPlayback);
+  HLE_ADD(h, S, cellSysutilDisableBgmPlayback);
+  HLE_ADD(h, S, cellSysutilGetBgmPlaybackStatus);
   HLE_ADD(h, S, cellVideoOutGetResolution);
   HLE_ADD(h, S, cellVideoOutGetState);
   HLE_ADD(h, S, cellVideoOutConfigure);

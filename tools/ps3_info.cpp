@@ -176,7 +176,7 @@ int main(int argc, char** argv)
             }
             std::printf("  decodable bytes outside functions: %zu\n", decodable_gap_bytes);
         }
-        for (size_t i = 0; i < A.unresolved_bctr.size() && i < 20; i++)
+        for (size_t i = 0; i < A.unresolved_bctr.size(); i++)
             std::printf("  unresolved bctr at 0x%08x\n", A.unresolved_bctr[i]);
     }
     if (show_relocs)

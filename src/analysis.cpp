@@ -91,7 +91,9 @@ uint32_t gpr_written(const Insn& in)
         return 0;
     if (in.op >= Op::FDIVS && in.op <= Op::FCFID && in.op != Op::MCRFS)
         return 0;
-    return bit(in.d) | bit(in.a); // loads, arithmetic with RT, mfspr, ... (and anything not listed)
+    if (in.op == Op::LSWX || in.op == Op::LSWI)
+        return bit(in.d) | bit(in.a); // a string load writes a run of registers, conservative
+    return bit(in.d); // loads without update, arithmetic with RT, mfspr, ...: RA is only read
 }
 
 bool is_call(const Insn& in)
@@ -108,7 +110,7 @@ struct Val
 class Tracer
 {
 public:
-    Tracer(const Ctx& c, const std::vector<Insn>& w) : c_(c), w_(w) {}
+    Tracer(const Ctx& c, const std::vector<Insn>& w, uint32_t toc) : c_(c), w_(w), toc_(toc) {}
 
     // Value of GPR `reg` just before instruction index `idx`.
     Val eval(int idx, int reg, int depth = 0) const
@@ -116,8 +118,8 @@ public:
         Val unk;
         if (depth > 8)
             return unk;
-        if (reg == 2 && c_.A.toc)
-            return { true, c_.A.toc };
+        if (reg == 2 && toc_)
+            return { true, toc_ };
         for (int j = idx - 1; j >= 0; j--)
         {
             const Insn& x = w_[size_t(j)];
@@ -192,15 +194,16 @@ public:
 private:
     const Ctx& c_;
     const std::vector<Insn>& w_;
+    uint32_t toc_;
 };
 
 enum class Bctr { JumpTable, IndirectTail, Unknown };
 
 // Classifies the `bctr` at the end of the window and resolves jump tables.
-Bctr classify_bctr(const Ctx& c, const std::vector<Insn>& w, JumpTable& jt)
+Bctr classify_bctr(const Ctx& c, const std::vector<Insn>& w, JumpTable& jt, uint32_t toc)
 {
     const int last = int(w.size()) - 1;
-    Tracer t(c, w);
+    Tracer t(c, w, toc);
     int k = -1;
     for (int j = last - 1; j >= 0; j--)
         if (w[size_t(j)].op == Op::MTSPR && (((w[size_t(j)].raw >> 16) & 31) | (((w[size_t(j)].raw >> 11) & 31) << 5)) == 9)
@@ -267,12 +270,53 @@ Bctr classify_bctr(const Ctx& c, const std::vector<Insn>& w, JumpTable& jt)
     jt.table = uint32_t(tb.v);
     jt.relative = relative;
 
+    // The index register of the load and the registers it was computed from (through shifts, extensions, copies and
+    // small adjustments), each with the instruction that produced the value the table access used. A range check counts
+    // only when it compares one of those very values, not an unrelated compare earlier in the window.
+    std::vector<std::pair<unsigned, int>> chain;
+    {
+        const unsigned base_reg = lw->a != 0 && t.eval(lwi, int(lw->a)).known ? lw->a : lw->b;
+        unsigned r = base_reg == lw->a ? lw->b : lw->a;
+        int consumer = lwi;
+        bool chain_ended = false;
+        for (int depth = 0; depth < 6; depth++)
+        {
+            const int d = t.def(consumer, int(r));
+            chain.emplace_back(r, d);
+            if (d < 0)
+                break;
+            const Insn& x = w[size_t(d)];
+            switch (x.op)
+            {
+            case Op::RLDIC: case Op::RLDICL: case Op::RLDICR: case Op::RLWINM:
+            case Op::EXTSW: case Op::EXTSH: case Op::EXTSB: case Op::SRAWI: case Op::SRADI: case Op::ANDI_:
+            case Op::OR: case Op::ORI:
+                r = x.d;
+                break;
+            case Op::ADDI:
+                r = x.a;
+                break;
+            default:
+                chain_ended = true; // anything else ends the chain
+                break;
+            }
+            if (chain_ended)
+                break;
+            consumer = d;
+        }
+    }
+
     // entry count from the range check in front of the table
     uint32_t count = 0;
     for (int j = lwi - 1; j >= 0 && j >= lwi - 40; j--)
     {
         const Insn& x = w[size_t(j)];
         if (x.op != Op::CMPLI && x.op != Op::CMPI)
+            continue;
+        bool on_index = false;
+        for (auto& [reg, defi] : chain)
+            on_index = on_index || (x.a == reg && t.def(j, int(reg)) == defi);
+        if (!on_index)
             continue;
         const uint32_t crf = (x.raw >> 23) & 7;
         const uint32_t n = x.op == Op::CMPLI ? x.uimm : uint32_t(x.simm);
@@ -328,7 +372,7 @@ struct Walk
     size_t insns = 0, indirect_tail = 0, indirect_calls = 0, undecodable = 0;
 };
 
-void walk_function(const Ctx& c, uint32_t entry, const std::set<uint32_t>& entries, Walk& out)
+void walk_function(const Ctx& c, uint32_t entry, uint32_t toc, const std::set<uint32_t>& entries, Walk& out)
 {
     uint32_t addr = entry, maxfwd = entry;
     // a branch stays inside the function when it goes back to the function, or forward without crossing another known entry
@@ -408,7 +452,7 @@ void walk_function(const Ctx& c, uint32_t entry, const std::set<uint32_t>& entri
                 terminator = true;
                 JumpTable jt;
                 jt.bctr = addr;
-                switch (classify_bctr(c, hist, jt))
+                switch (classify_bctr(c, hist, jt, toc))
                 {
                 case Bctr::JumpTable:
                     for (uint32_t t : jt.targets)
@@ -438,6 +482,8 @@ void walk_function(const Ctx& c, uint32_t entry, const std::set<uint32_t>& entri
             out.end = addr;
             return;
         }
+        if (terminator)
+            hist.clear(); // what follows is reached by a branch only: the instructions above are not its predecessors
     }
 }
 
@@ -533,44 +579,72 @@ Analysis analyse(const Module& m, const Image& img, const AnalysisOptions& opt)
             add(im.stub + bias, ORIGIN_IMPORT_STUB);
         }
     }
-    // descriptors in data
-    for (const Phdr& h : m.phdrs)
+    // descriptors in data. A program linked with several TOCs (r2 differs between groups of functions) has descriptors with
+    // each of them: every value that is frequent enough is a TOC, and a function takes the TOC of its descriptor.
     {
-        if (h.type != PT_LOAD || !h.memsz || (h.flags & 1))
-            continue;
-        uint32_t lo = uint32_t(h.vaddr) + bias, hi = uint32_t(h.vaddr + h.filesz) + bias;
-        for (uint32_t a = lo; a + 8 <= hi; a += 4)
-        {
-            uint32_t en, toc;
-            if (!read_opd(a, en, toc) || toc != A.toc || !A.toc || (en & 3) || !c.in_code(en))
-                continue;
-            if (add(en, ORIGIN_OPD))
+        std::map<uint32_t, size_t> tocs;
+        auto scan = [&](auto&& each) {
+            for (const Phdr& h : m.phdrs)
+            {
+                if (h.type != PT_LOAD || !h.memsz || (h.flags & 1))
+                    continue;
+                uint32_t lo = uint32_t(h.vaddr) + bias, hi = uint32_t(h.vaddr + h.filesz) + bias;
+                for (uint32_t a = lo; a + 8 <= hi; a += 4)
+                {
+                    uint32_t en, toc;
+                    if (read_opd(a, en, toc) && !(en & 3) && c.in_code(en) && !c.in_code(toc) && !(toc & 7))
+                        each(en, toc);
+                }
+            }
+        };
+        scan([&](uint32_t, uint32_t toc) { tocs[toc]++; });
+        size_t top = 0;
+        for (auto& [toc, n] : tocs)
+            top = std::max(top, n);
+        std::set<uint32_t> valid;
+        for (auto& [toc, n] : tocs)
+            if (toc == A.toc || (n >= 256 && n * 20 >= top))
+                valid.insert(toc);
+        if (A.toc)
+            valid.insert(A.toc);
+        scan([&](uint32_t en, uint32_t toc) {
+            if (valid.count(toc) && add(en, ORIGIN_OPD))
                 entry_toc[en] = toc;
-        }
+        });
     }
 
-    // discovery rounds: walk every known function, collect call and tail-call targets until nothing new appears
+    // discovery rounds: walk every known function, collect call and tail-call targets until nothing new appears. A function
+    // reached by a direct branch has the TOC of its caller (a call that changes r2 goes through a descriptor or a stub).
     std::map<uint32_t, Walk> walks;
-    for (int round = 0; round < 12; round++)
-    {
-        std::set<uint32_t> entries;
-        for (auto& [a, o] : origin)
-            entries.insert(a);
-        size_t before = origin.size();
-        walks.clear();
-        for (uint32_t e : entries)
+    auto discover = [&](int max_rounds) {
+        for (int round = 0; round < max_rounds; round++)
         {
-            Walk w;
-            walk_function(c, e, entries, w);
-            for (uint32_t t : w.calls)
-                add(t, ORIGIN_CALL);
-            for (uint32_t t : w.tail_calls)
-                add(t, ORIGIN_TAILCALL);
-            walks.emplace(e, std::move(w));
+            std::set<uint32_t> entries;
+            for (auto& [a, o] : origin)
+                entries.insert(a);
+            size_t before = origin.size(), toc_before = entry_toc.size();
+            walks.clear();
+            for (uint32_t e : entries)
+            {
+                auto tc = entry_toc.find(e);
+                const uint32_t toc = tc == entry_toc.end() ? A.toc : tc->second;
+                Walk w;
+                walk_function(c, e, toc, entries, w);
+                auto reach = [&](uint32_t t, uint32_t kind) {
+                    add(t, kind);
+                    entry_toc.emplace(t, toc);
+                };
+                for (uint32_t t : w.calls)
+                    reach(t, ORIGIN_CALL);
+                for (uint32_t t : w.tail_calls)
+                    reach(t, ORIGIN_TAILCALL);
+                walks.emplace(e, std::move(w));
+            }
+            if (origin.size() == before && entry_toc.size() == toc_before)
+                break;
         }
-        if (origin.size() == before)
-            break;
-    }
+    };
+    discover(12);
 
     // sweep: unreferenced code that starts like a function
     if (opt.sweep)
@@ -616,26 +690,7 @@ Analysis analyse(const Module& m, const Image& img, const AnalysisOptions& opt)
             if (!added)
                 break;
             // walk the new functions (and what they call)
-            for (int round = 0; round < 6; round++)
-            {
-                std::set<uint32_t> entries;
-                for (auto& [a, o] : origin)
-                    entries.insert(a);
-                size_t before = origin.size();
-                walks.clear();
-                for (uint32_t e : entries)
-                {
-                    Walk w;
-                    walk_function(c, e, entries, w);
-                    for (uint32_t t : w.calls)
-                        add(t, ORIGIN_CALL);
-                    for (uint32_t t : w.tail_calls)
-                        add(t, ORIGIN_TAILCALL);
-                    walks.emplace(e, std::move(w));
-                }
-                if (origin.size() == before)
-                    break;
-            }
+            discover(6);
         }
     }
 

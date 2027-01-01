@@ -190,7 +190,9 @@ struct GlBackend::Impl {
   struct Targets {
     Surface* color[4] = {};
     Surface* depth = nullptr;
-    u32 w = 0, h = 0;
+    u32 w = 0, h = 0;  // size of the host surfaces: the logical size times the sample counts below
+    u32 lw = 0, lh = 0;  // logical size: what the guest's viewport, scissor and clear rectangle are in
+    u32 sx = 1, sy = 1;  // samples per pixel across and down (antialiasing 2x: 2x1, 4x: 2x2): rendered as that many pixels
     int ncolor = 0;
   };
   bool bind_targets(const RegFile& rf, const SurfaceConfig& sc, Targets& t, std::string& err);
@@ -451,9 +453,15 @@ bool GlBackend::Impl::bind_targets(const RegFile& rf, const SurfaceConfig& sc, T
   }
   if (sc.clip_x || sc.clip_y) note_once("surface clip origin (" + std::to_string(sc.clip_x) + "," + std::to_string(sc.clip_y) + ") is not offset by the host renderer");
   const bool swz = sc.type == SURF_TYPE_SWIZZLE;
-  t.w = swz ? 1u << sc.log2w : sc.width;
-  t.h = swz ? 1u << sc.log2h : sc.height;
-  if (sc.antialias != 0) note_once("surface antialiasing mode " + std::to_string(sc.antialias) + " is rendered without multisampling");
+  t.lw = swz ? 1u << sc.log2w : sc.width;
+  t.lh = swz ? 1u << sc.log2h : sc.height;
+  // A multisampled surface keeps its samples side by side (pitch and height cover them all) and the game reads them back as a texture of
+  // that many texels. They are rendered here as that many pixels (supersampling), so the texture is the surface itself.
+  t.sx = sc.antialias == 0 ? 1 : 2;
+  t.sy = sc.antialias >= 2 ? 2 : 1;
+  if (sc.antialias > 3) note_once("surface antialiasing mode " + std::to_string(sc.antialias) + " is not known");
+  t.w = t.lw * t.sx;
+  t.h = t.lh * t.sy;
   if (sc.type != SURF_TYPE_PITCH && sc.type != SURF_TYPE_SWIZZLE) {
     err = "surface type " + std::to_string(sc.type) + " is neither pitch nor swizzle";
     return false;
@@ -880,7 +888,7 @@ void GlBackend::Impl::apply_state(const RegFile& rf, const SurfaceConfig& sc, co
   const u32 sh = rf.get(NV4097_SET_SCISSOR_HORIZONTAL), sv = rf.get(NV4097_SET_SCISSOR_VERTICAL);
   gl.glEnable(GL_SCISSOR_TEST);
   {
-    u32 x = sh & 0xFFFF, w = sh >> 16, y = sv & 0xFFFF, h = sv >> 16;
+    u32 x = (sh & 0xFFFF) * t.sx, w = (sh >> 16) * t.sx, y = (sv & 0xFFFF) * t.sy, h = (sv >> 16) * t.sy;
     if (x > t.w) x = t.w;
     if (y > t.h) y = t.h;
     w = std::min(w, t.w - x);
@@ -996,7 +1004,7 @@ void GlBackend::clear(const RegFile& rf, u32 arg) {
   // clear rectangle (when set) narrows the scissor
   const u32 ch = rf.get(NV4097_SET_CLEAR_RECT_HORIZONTAL), cv = rf.get(NV4097_SET_CLEAR_RECT_VERTICAL);
   if (ch || cv) {
-    const u32 x = ch & 0xFFFF, w = ch >> 16, y = cv & 0xFFFF, h = cv >> 16;
+    const u32 x = (ch & 0xFFFF) * t.sx, w = (ch >> 16) * t.sx, y = (cv & 0xFFFF) * t.sy, h = (cv >> 16) * t.sy;
     if (w && h) gl.glScissor(x, y, std::min(w, t.w - std::min(x, t.w)), std::min(h, t.h - std::min(y, t.h)));
   }
   for (int i = 0; i < 4; ++i) {
@@ -1161,7 +1169,7 @@ bool GlBackend::draw(const RegFile& rf, const DrawBatch& b, u32 vp_generation, s
   {
     const float sx = rf.getf(NV4097_SET_VIEWPORT_SCALE), sy = rf.getf(NV4097_SET_VIEWPORT_SCALE + 4), sz = rf.getf(NV4097_SET_VIEWPORT_SCALE + 8);
     const float ox = rf.getf(NV4097_SET_VIEWPORT_OFFSET), oy = rf.getf(NV4097_SET_VIEWPORT_OFFSET + 4), oz = rf.getf(NV4097_SET_VIEWPORT_OFFSET + 8);
-    const float hw = t.w * 0.5f, hh = t.h * 0.5f;
+    const float hw = t.lw * 0.5f, hh = t.lh * 0.5f;  // window coordinates are logical pixels; the host viewport maps them to the larger surface
     vsb.scale[0] = sx / hw;
     vsb.scale[1] = sy / hh;
     vsb.scale[2] = 2.0f * sz;
@@ -1295,8 +1303,8 @@ bool GlBackend::draw(const RegFile& rf, const DrawBatch& b, u32 vp_generation, s
                        rf.get(NV4097_SET_DEPTH_FUNC), rf.get(NV4097_SET_DEPTH_MASK) & 1, rf.get(NV4097_SET_ALPHA_TEST_ENABLE) & 1, rf.get(NV4097_SET_CULL_FACE_ENABLE) & 1, rf.get(NV4097_SET_ZMIN_MAX_CONTROL), rf.get(NV4097_SET_FRONT_FACE), rf.get(NV4097_SET_CULL_FACE));
     for (u32 i = 0; i < 16; ++i)
       if ((fs.info.tex_used & (1u << i)) && n < static_cast<int>(sizeof line) - 120)
-        n += std::snprintf(line + n, sizeof line - n, "tex%u[%s fmt 0x%X %ux%u loc %u @0x%X pitch %u remap 0x%X] ", i, tex[i].enabled ? "on" : "OFF", tex[i].format, tex[i].width,
-                           tex[i].height, tex[i].location, tex[i].offset, tex[i].pitch, tex[i].remap);
+        n += std::snprintf(line + n, sizeof line - n, "tex%u[%s fmt 0x%X %ux%ux%u dim %u mips %u loc %u @0x%X pitch %u remap 0x%X] ", i, tex[i].enabled ? "on" : "OFF", tex[i].format, tex[i].width,
+                           tex[i].height, tex[i].depth, tex[i].dim, tex[i].mips, tex[i].location, tex[i].offset, tex[i].pitch, tex[i].remap);
     std::fprintf(stderr, "%s\n", line);
     static const bool verts = [] {
       const char* e = std::getenv("PS3RT_RSX_LOG");
@@ -1314,7 +1322,7 @@ bool GlBackend::draw(const RegFile& rf, const DrawBatch& b, u32 vp_generation, s
   {  // PS3RT_RSX_DUMP_FRAME=<n> with PS3RT_RSX_DUMP=<dir>: every colour surface after each draw of flip number n
     static const long frame_n = std::getenv("PS3RT_RSX_DUMP_FRAME") ? std::atol(std::getenv("PS3RT_RSX_DUMP_FRAME")) : -1;
     static const char* dir = std::getenv("PS3RT_RSX_DUMP");
-    // PS3RT_RSX_DUMP_DRAWS=<lo>-<hi>: only the draws of the frame whose position in it (0 = first) lies in the range
+    // PS3RT_RSX_DUMP_TEXONLY=1: no colour surfaces, only the textures. PS3RT_RSX_DUMP_DRAWS=<lo>-<hi>: only the draws of the frame whose position in it (0 = first) lies in the range
     static const std::pair<u64, u64> range = [] {
       const char* e = std::getenv("PS3RT_RSX_DUMP_DRAWS");
       unsigned long long lo = 0, hi = ~0ull;
@@ -1330,16 +1338,31 @@ bool GlBackend::draw(const RegFile& rf, const DrawBatch& b, u32 vp_generation, s
     if (dir && in_frame >= range.first && in_frame <= range.second && ((frame_n >= 0 && static_cast<long>(frame_epoch_) - 1 == frame_n) || draw_dump_armed_)) {
       char tag[64];
       std::snprintf(tag, sizeof tag, "draw%06llu", static_cast<unsigned long long>(d.draws));
-      dump_surfaces(dir, tag);
+      static const bool tex_only = std::getenv("PS3RT_RSX_DUMP_TEXONLY") != nullptr;  // only the textures: a frame has hundreds of draws
+      if (!tex_only) dump_surfaces(dir, tag);
       // the 2D textures the draw samples, once each (PNG, level 0, as the host sees them after decoding)
       for (u32 u = 0; u < 16; ++u) {
-        if (!(fs.info.tex_used & (1u << u)) || !tex[u].enabled || tex[u].dim != 2 || tex[u].cube || d.surface_for_texture(tex[u])) continue;
+        if (!(fs.info.tex_used & (1u << u)) || !tex[u].enabled || (tex[u].dim != 2 && tex[u].dim != 3) || tex[u].cube || d.surface_for_texture(tex[u])) continue;
         char name[256];
         std::snprintf(name, sizeof name, "%s/tex_%u_%X_%ux%u.png", dir, tex[u].location, tex[u].offset, tex[u].width, tex[u].height);
         if (FILE* have = std::fopen(name, "rb")) { std::fclose(have); continue; }
         std::string terr;
         TexEntry* e = d.get_texture(tex[u], terr);
-        if (!e || e->target != GL_TEXTURE_2D) continue;
+        if (e && e->target == GL_TEXTURE_3D) {  // a volume: its slices one below the other, level 0
+          FramePixels f;
+          f.width = tex[u].width;
+          f.height = tex[u].height * tex[u].depth;
+          f.rgba.resize(static_cast<size_t>(f.width) * f.height * 4);
+          d.gl.glBindTexture(GL_TEXTURE_3D, e->tex);
+          d.gl.glPixelStorei(GL_PACK_ALIGNMENT, 1);
+          d.gl.glGetTexImage(GL_TEXTURE_3D, 0, GL_RGBA, GL_UNSIGNED_BYTE, f.rgba.data());
+          write_png(name, f.width, f.height, f.rgba.data(), terr);
+          continue;
+        }
+        if (!e || e->target != GL_TEXTURE_2D) {
+          std::fprintf(stderr, "[rsx dump] texture %u @0x%X not dumped: %s\n", u, tex[u].offset, e ? "not a 2D texture" : terr.c_str());
+          continue;
+        }
         FramePixels f;
         f.width = tex[u].width;
         f.height = tex[u].height;

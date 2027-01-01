@@ -25,6 +25,25 @@ Kernel::Kernel(Memory& m)
 
 Kernel::~Kernel() = default;
 
+void Kernel::register_queue_key(u64 key, u32 id) {
+  std::lock_guard<std::mutex> lk(queue_keys_m_);
+  queue_keys_[key] = id;
+}
+void Kernel::unregister_queue(u32 id) {
+  std::lock_guard<std::mutex> lk(queue_keys_m_);
+  for (auto it = queue_keys_.begin(); it != queue_keys_.end();) it = it->second == id ? queue_keys_.erase(it) : std::next(it);
+}
+std::shared_ptr<KEventQueue> Kernel::queue_by_key(u64 key) const {
+  u32 id;
+  {
+    std::lock_guard<std::mutex> lk(queue_keys_m_);
+    auto it = queue_keys_.find(key);
+    if (it == queue_keys_.end()) return nullptr;
+    id = it->second;
+  }
+  return queues.get(id);
+}
+
 PpuThread* Kernel::current_thread() { return t_current; }
 
 std::shared_ptr<PpuThread> Kernel::create_thread(ea_t entry_opd, u64 arg0, u64 arg1, s32 prio, u32 stack_size, ea_t tls,

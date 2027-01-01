@@ -231,6 +231,17 @@ void mixer_main() {
         m.w64(p.read_index, p.position % p.blocks);
       }
     }
+    std::vector<u64> keys;
+    {
+      std::lock_guard<std::mutex> lk(au.m);
+      keys = au.notify_keys;
+    }
+    for (u64 key : keys)
+      if (auto q = RT().kernel.queue_by_key(key)) {
+        KEvent e;
+        e.source = 0;
+        q->send(e);  // a full queue drops the tick, as the console does when the game is late
+      }
     if (any) {
       for (float& v : out) v = std::max(-1.0f, std::min(1.0f, v));
       AudioSink sink, tap;
@@ -261,6 +272,7 @@ u64 cellAudioQuit(Args&) {
     std::lock_guard<std::mutex> lk(au.m);
     if (!au.initialised) return R(CELL_AUDIO_ERROR_NOT_INIT);
     au.initialised = false;
+    au.notify_keys.clear();
   }
   au.stop = true;
   if (au.mixer.joinable()) au.mixer.join();
@@ -324,6 +336,37 @@ u64 cellAudioGetPortConfig(Args& a) {
   a.mem.w64(a.ptr(1) + 16, p.blocks);
   a.mem.w32(a.ptr(1) + 24, p.channels * p.blocks * kBlockFrames * 4);
   a.mem.w32(a.ptr(1) + 28, p.buffer);
+  return R(CELL_OK);
+}
+
+u64 cellAudioSetNotifyEventQueue(Args& a) {
+  Runtime::Libs::Audio& au = L().audio;
+  std::lock_guard<std::mutex> lk(au.m);
+  if (!au.initialised) return R(CELL_AUDIO_ERROR_NOT_INIT);
+  if (std::find(au.notify_keys.begin(), au.notify_keys.end(), a.u64_(0)) == au.notify_keys.end()) au.notify_keys.push_back(a.u64_(0));
+  return R(CELL_OK);
+}
+
+u64 cellAudioRemoveNotifyEventQueue(Args& a) {
+  Runtime::Libs::Audio& au = L().audio;
+  std::lock_guard<std::mutex> lk(au.m);
+  if (!au.initialised) return R(CELL_AUDIO_ERROR_NOT_INIT);
+  auto it = std::find(au.notify_keys.begin(), au.notify_keys.end(), a.u64_(0));
+  if (it == au.notify_keys.end()) return R(CELL_AUDIO_ERROR_PARAM);
+  au.notify_keys.erase(it);
+  return R(CELL_OK);
+}
+
+u64 cellAudioSetPortLevel(Args& a) {
+  Runtime::Libs::Audio& au = L().audio;
+  const u32 n = a.u32_(0);
+  if (n >= 8) return R(CELL_AUDIO_ERROR_PARAM);
+  std::lock_guard<std::mutex> lk(au.m);
+  if (!au.initialised) return R(CELL_AUDIO_ERROR_NOT_INIT);
+  if (!au.ports[n].open) return R(CELL_AUDIO_ERROR_PORT_NOT_OPEN);
+  const float level = static_cast<float>(a.f(0));
+  if (!(level >= 0.0f)) return R(CELL_AUDIO_ERROR_PARAM);
+  au.ports[n].level = level;
   return R(CELL_OK);
 }
 
@@ -453,6 +496,9 @@ void register_lib_io(Runtime& r) {
   HLE_ADD(h, AU, cellAudioPortOpen);
   HLE_ADD(h, AU, cellAudioGetPortConfig);
   HLE_ADD(h, AU, cellAudioPortStart);
+  HLE_ADD(h, AU, cellAudioSetNotifyEventQueue);
+  HLE_ADD(h, AU, cellAudioRemoveNotifyEventQueue);
+  HLE_ADD(h, AU, cellAudioSetPortLevel);
   HLE_ADD(h, AU, cellAudioPortStop);
   HLE_ADD(h, AU, cellAudioPortClose);
   HLE_ADD(h, AU, cellAudioAddData);

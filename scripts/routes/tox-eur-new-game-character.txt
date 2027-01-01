@@ -1,8 +1,8 @@
 # Tales of Xillia (PS3, Europe, BLES01815): from the logos to a new game as Jude. The game opens on its Options screen (first start), START confirms
 # the settings and starts the new game's opening movie; START during the movie opens its pause menu, DOWN + CROSS ask to skip it, CROSS answers Yes;
 # the character choice needs a direction before CROSS (RIGHT then LEFT leaves Jude highlighted); CROSS answers "Play as Jude?".
-# Verdict: the "Play as Jude?" screen was seen and answered Yes (exit code 0). What follows (the game stays on Jude's close-up, its main thread
-# yielding in a loop) is not passing yet; the route stops there.
+# Verdict: the "Play as Jude?" screen was seen and answered Yes; the game then plays its first event (Jude's close-up, then the scenes with subtitled
+# dialogue) and the shot after 40 s shows one of them (exit code 0). The route stops there.
 # Run: ps3-run <PS3_GAME> --headless --user-dir <dir> --script this-file --exit-after 600     (wall-clock seconds: the movie is not accelerated)
 sig options 2 040500010000050e0101010906060804000915171f120b0201091614161309040607131a19101007060708100c0d140a0611140e070c0b0c04010605070a0e0c
 sig charsel 4 2227253e3f2c2b221d220e0b0d102518316e616b6d5d6e2d203e535d67473f1b080823393a1e08080405240f1a0d060405162611190f170506051b1211140506
@@ -32,6 +32,6 @@ waitfor playasjude timeout 30
 mark playasjude
 shot shots/03-play-as-jude.png
 press CROSS 0.3
-wait 10
+wait 40
 shot shots/04-after-yes.png
 quit

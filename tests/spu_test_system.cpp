@@ -129,8 +129,8 @@ void test_group_basic() {
   CHECK_EQ(S.group_start(g), LV2_ESTAT);                       // not initialized
   CHECK_EQ(S.thread_initialize(g, 0, i0, &t0), LV2_OK);
   CHECK_EQ(S.thread_initialize(g, 0, i1, &t1), LV2_EBUSY);     // slot taken
-  CHECK_EQ(S.thread_initialize(g, 2, i1, &t1), LV2_EINVAL);    // slot out of range
-  CHECK_EQ(S.thread_initialize(g, 1, i1, &t1), LV2_OK);
+  CHECK_EQ(S.thread_initialize(g, 256, i1, &t1), LV2_EINVAL);  // label out of range
+  CHECK_EQ(S.thread_initialize(g, 200, i1, &t1), LV2_OK);        // the label is not an index below the group size
   CHECK(S.group_state(g) == GroupState::Initialized);
   CHECK_EQ(S.thread_initialize(g, 1, i1, &t1), LV2_ESTAT);
   s32 st = 0;
@@ -330,15 +330,15 @@ void test_receive_event_and_bind() {
     p.ch(MFC_LSA, 0x2000); p.ch(MFC_EAH, 0); p.ch(MFC_EAL, out_ea); p.ch(MFC_Size, 16); p.ch(MFC_TagID, 0); p.ch(MFC_Cmd, MFC_PUT);
     p.wait_tag0();
   };
-  receive(7, 0x40000, true);
+  receive(0x6e754153, 0x40000, true);  // numbers are not limited to 0..63
   receive(9, 0x40010, false);   // not bound: EINVAL
   p.li(20, 0);
   p.e(s::wrch(SPU_WrOutMbox, 20));
   p.e(s::stop(SYS_SPU_THREAD_STOP_THREAD_EXIT));
   CHECK_EQ(S.thread_initialize(g, 0, env.image(p, 0x10000, "recv"), &t0), LV2_OK);
-  CHECK_EQ(S.thread_bind_queue(t0, 0x8D000002, 7), LV2_OK);
-  CHECK_EQ(S.thread_bind_queue(t0, 0x8D000002, 7), LV2_EBUSY);
-  CHECK_EQ(S.thread_bind_queue(t0, 0x8D000002, 64), LV2_EINVAL);
+  CHECK_EQ(S.thread_bind_queue(t0, 0x8D000002, 0x6e754153), LV2_OK);
+  CHECK_EQ(S.thread_bind_queue(t0, 0x8D000002, 0x6e754153), LV2_EBUSY);
+  CHECK_EQ(S.thread_bind_queue(t0, 0x8D000002, 64), LV2_EBUSY);  // a queue is bound once
   CHECK_EQ(S.thread_bind_queue(t0, 0x7D000002, 8), LV2_ESRCH);
   CHECK_EQ(S.thread_unbind_queue(t0, 8), LV2_ESRCH);
   CHECK_EQ(S.group_start(g), LV2_OK);
@@ -350,7 +350,7 @@ void test_receive_event_and_bind() {
   CHECK_EQ(env.get32(0x40008), 0x2222u);
   CHECK_EQ(env.get32(0x4000C), 0x3333u);
   CHECK_EQ(env.get32(0x40010), static_cast<u32>(LV2_EINVAL));
-  CHECK_EQ(S.thread_unbind_queue(t0, 7), LV2_OK);
+  CHECK_EQ(S.thread_unbind_queue(t0, 0x6e754153), LV2_OK);
 }
 
 void test_thread_calls_ls_signal_mailbox() {

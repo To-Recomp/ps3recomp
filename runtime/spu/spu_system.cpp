@@ -151,7 +151,8 @@ bool SpuThread::on_stop(Spu& s, u32 code) {
       bool bound = false;
       {
         std::lock_guard<std::mutex> lk(sys_.m_);
-        if (spuq < 64) { bound = spuq_[spuq].used; queue = spuq_[spuq].queue; }
+        for (const Bound& b : spuq_)
+          if (b.used && b.num == spuq) { bound = true; queue = b.queue; }
       }
       if (!bound || !H.receive_event) { s.push_in_mbox(static_cast<u32>(LV2_EINVAL)); return true; }
       u64 ev[4] = {0, 0, 0, 0};
@@ -262,13 +263,15 @@ s32 SpuSystem::thread_initialize(u32 group_id, u32 spu_num, const SpuThreadInit&
   Group* g = find_group_locked(group_id);
   if (!g) return LV2_ESRCH;
   if (g->state != GroupState::NotInitialized) return LV2_ESTAT;
-  if (spu_num >= g->num) return LV2_EINVAL;
-  if (g->threads[spu_num]) return LV2_EBUSY;
+  // lv2: spu_num is a label below 256 that the game picks (it need not be below the group size); threads are kept in initialisation order
+  if (spu_num >= 256) return LV2_EINVAL;
+  for (auto& o : g->threads)
+    if (o && o->index() == spu_num) return LV2_EBUSY;
   if (init.image.entry & 3) return LV2_EINVAL;
   auto t = std::make_unique<SpuThread>(*this, next_thread_++, group_id, spu_num);
   t->init_ = init;
   *thread_id = t->id();
-  g->threads[spu_num] = std::move(t);
+  g->threads[g->initialized] = std::move(t);
   if (++g->initialized == g->num) g->state = GroupState::Initialized;
   return LV2_OK;
 }
@@ -565,25 +568,30 @@ s32 SpuSystem::group_disconnect_event_all_threads(u32 id, u32 spup) {
 }
 
 s32 SpuSystem::thread_bind_queue(u32 thread_id, u32 queue, u32 spuq_num) {
-  if (spuq_num > 63) return LV2_EINVAL;
+  // lv2: the queue number is any 32-bit value the game picks (SDK titles use ASCII tags), a thread binds at most four queues
   if (host_.queue_exists && host_.queue_exists(queue) != 0) return LV2_ESRCH;
   SpuThread* t = find_thread(thread_id);
   if (!t) return LV2_ESRCH;
   std::lock_guard<std::mutex> lk(m_);
-  if (t->spuq_[spuq_num].used) return LV2_EBUSY;
-  t->spuq_[spuq_num].used = true;
-  t->spuq_[spuq_num].queue = queue;
+  SpuThread::Bound* free_slot = nullptr;
+  for (auto& b : t->spuq_) {
+    if (!b.used) { if (!free_slot) free_slot = &b; continue; }
+    if (b.num == spuq_num || b.queue == queue) return LV2_EBUSY;
+  }
+  if (!free_slot) return LV2_EAGAIN;
+  free_slot->used = true;
+  free_slot->num = spuq_num;
+  free_slot->queue = queue;
   return LV2_OK;
 }
 
 s32 SpuSystem::thread_unbind_queue(u32 thread_id, u32 spuq_num) {
-  if (spuq_num > 63) return LV2_EINVAL;
   SpuThread* t = find_thread(thread_id);
   if (!t) return LV2_ESRCH;
   std::lock_guard<std::mutex> lk(m_);
-  if (!t->spuq_[spuq_num].used) return LV2_ESRCH;
-  t->spuq_[spuq_num].used = false;
-  return LV2_OK;
+  for (auto& b : t->spuq_)
+    if (b.used && b.num == spuq_num) { b.used = false; return LV2_OK; }
+  return LV2_ESRCH;
 }
 
 s32 SpuSystem::thread_write_ls(u32 thread_id, u32 lsa, u64 value, u32 size) {

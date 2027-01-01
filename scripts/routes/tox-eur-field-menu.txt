@@ -1,44 +1,8 @@
-# Tales of Xillia (PS3, Europe, BLES01815): from the logos to the first playable field, then a walk and the main menu. Same start as
-# tox-eur-new-game-character.txt (Options screen, START, skip the opening movie, choose Jude, Yes), then CROSS closes the tutorial window ("Press
-# (the Navi Button)...") and Jude is under control in Fennmont - Talim Medical School - Teaching Wing (compass in the top left, area name banner).
-# The left stick walks him up, right, down and left; TRIANGLE opens the main menu (Items, Artes, Equipment, Strategy, Event List, Library, System).
-# Verdict: the field was seen (sig field), the walk ran and the main menu was seen (sig menu): both waitfor calls return before their timeout (exit code 0).
-# Run: ps3-run <PS3_GAME> --headless --user-dir <dir> --script this-file --exit-after 600     (wall-clock seconds: the movie is not accelerated)
-sig options 2 040500010202060b0101030d0c0a0f0e0a091c1b1b1c1c120b0b272629261c180e0924262624201c10071a212224251f02111b3134302e200000000907050a02
-sig charsel 4 343737595e4746341313120d1517201218161709091621181514221b1c1f1a16121312151a1114131215170d11191816171b1d161a201c1a171b1e20201e1e19
-sig playasjude 4 12181d1d2f171d11131720121c24121316181f1529431515291714153a41141316151810182612110b0b0b0e141f110e1216181b293419121b23242536441d12
-sig field 8 0e161510110f0c121516342713140d1210091c2f15160d121113161d15150d12171d112118130c111a200e3625100c10181f1a27210f0c10232324211d161010
-sig menu 4 08030406080505081b140517090606030d14071a0d0c0503111a0506040402030e150307050402030700040e0a0403030000071a1d18140b0000020709030501
-autoshot shots/auto 10
-waitfor options timeout 120
-mark options
-shot shots/01-options.png
-press START 0.3
-wait 3
-tap CROSS 0.2 1.0 for 6
-wait 20
-press START 0.2
-wait 1.5
-press DOWN 0.2
-wait 1
-press CROSS 0.2
-tap CROSS 0.2 1.2 until charsel timeout 120
-mark charsel
-shot shots/02-character-select.png
-press RIGHT 0.3
-wait 2
-press LEFT 0.3
-wait 2
-press CROSS 0.3
-waitfor playasjude timeout 30
-mark playasjude
-shot shots/03-play-as-jude.png
-press CROSS 0.3
-wait 30
-tap CROSS 0.2 1.5 for 40
-waitfor field timeout 30
-mark field
-shot shots/04-field.png
+# Tales of Xillia (PS3, Europe, BLES01815): first field, a walk with the left stick and the main menu.
+# Verdict: the field was seen (tox-eur-field.txt), the walk ran and TRIANGLE opened the main menu (Items, Artes, Equipment, Strategy, Event List, Library,
+# System): sig menu seen before its timeout (exit code 0).
+# Run: ps3-run <PS3_GAME> --headless --user-dir <dir> --script this-file --exit-after 900
+include tox-eur-field.txt
 stick 128 0 4
 wait 1
 shot shots/05-up.png
@@ -54,3 +18,4 @@ waitfor menu timeout 30
 mark menu
 shot shots/07-main-menu.png
 quit
+

@@ -191,6 +191,11 @@ bool parse_text(const std::string& text, const std::string& dir, int depth, Scri
       st.kind = Step::Stick;
       if (!(ss >> lx >> ly >> st.seconds) || lx < 0 || lx > 255 || ly < 0 || ly > 255) why = "stick LX LY HOLD", ok = false;
       else st.lx = static_cast<u8>(lx), st.ly = static_cast<u8>(ly);
+    } else if (cmd == "rstick") {
+      int lx, ly;
+      st.kind = Step::RStick;
+      if (!(ss >> lx >> ly >> st.seconds) || lx < 0 || lx > 255 || ly < 0 || ly > 255) why = "rstick LX LY HOLD", ok = false;
+      else st.lx = static_cast<u8>(lx), st.ly = static_cast<u8>(ly);
     } else if (cmd == "walk") {
       int lx, ly;
       std::string kw;

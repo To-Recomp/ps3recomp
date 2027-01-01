@@ -428,6 +428,14 @@ bool Spu::dma_copy(bool put, u32 lsa, u64 ea, u32 size) {
     return false;
   }
   if (put) {
+    // PS3RT_SPU_EAWATCH="lo-hi" (hex guest effective addresses): one line per DMA put that overlaps the range (which job writes a texture, a buffer)
+    static const std::pair<u64, u64> watch = [] {
+      unsigned long long lo = 0, hi = 0;
+      if (const char* w = std::getenv("PS3RT_SPU_EAWATCH")) std::sscanf(w, "%llx-%llx", &lo, &hi);
+      return std::make_pair(static_cast<u64>(lo), static_cast<u64>(hi));
+    }();
+    if (ea < watch.second && ea + size > watch.first)
+      std::fprintf(stderr, "[spu %x pc %05x] put ls 0x%05x -> ea 0x%llx size 0x%x\n", id, pc, lsa, static_cast<unsigned long long>(ea), size);
     copy_to_host(host, ls_.data() + lsa, size);
     idle_polls_ = 0;
   } else {

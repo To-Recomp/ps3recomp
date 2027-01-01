@@ -121,6 +121,9 @@ void SdlFrontend::drive_virtual_pad(Runtime& rt) {
   auto axis = [](u32 byte) { return static_cast<Sint16>(static_cast<int>(byte) * 257 - 32768); };
   SDL_JoystickSetVirtualAxis(j, SDL_CONTROLLER_AXIS_LEFTX, stick < 0 ? 0 : axis(stick & 0xFF));
   SDL_JoystickSetVirtualAxis(j, SDL_CONTROLLER_AXIS_LEFTY, stick < 0 ? 0 : axis((stick >> 8) & 0xFF));
+  const s32 rstick = rt.script_rstick.load(std::memory_order_relaxed);
+  SDL_JoystickSetVirtualAxis(j, SDL_CONTROLLER_AXIS_RIGHTX, rstick < 0 ? 0 : axis(rstick & 0xFF));
+  SDL_JoystickSetVirtualAxis(j, SDL_CONTROLLER_AXIS_RIGHTY, rstick < 0 ? 0 : axis((rstick >> 8) & 0xFF));
   // triggers rest at the low end of the joystick range
   SDL_JoystickSetVirtualAxis(j, SDL_CONTROLLER_AXIS_TRIGGERLEFT, (pressed & 0x0100) ? 32767 : -32768);
   SDL_JoystickSetVirtualAxis(j, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, (pressed & 0x0200) ? 32767 : -32768);

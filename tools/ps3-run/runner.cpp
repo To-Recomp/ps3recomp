@@ -588,6 +588,11 @@ int ps3rt_run_main(int argc, char** argv) {
             until(now() + st.seconds);
             rt.script_stick.store(-1);
             break;
+          case route::Step::RStick:
+            rt.script_rstick.store(st.lx | (st.ly << 8));
+            until(now() + st.seconds);
+            rt.script_rstick.store(-1);
+            break;
           case route::Step::Walk:
           case route::Step::Patrol:
           case route::Step::Tap:

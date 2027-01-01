@@ -1,0 +1,21 @@
+# Tales of Xillia (PS3, Europe, BLES01815): first field, a walk with the left stick and the main menu.
+# Verdict: the field was seen (tox-eur-field.txt), the walk ran and TRIANGLE opened the main menu (Items, Artes, Equipment, Strategy, Event List, Library,
+# System): sig menu seen before its timeout (exit code 0).
+# Run: ps3-run <PS3_GAME> --headless --user-dir <dir> --script this-file --exit-after 900
+include tox-eur-field.txt
+stick 128 0 4
+wait 1
+shot shots/05-up.png
+stick 255 128 3
+wait 1
+stick 128 255 4
+wait 1
+stick 0 128 3
+wait 1
+shot shots/06-walked.png
+press TRIANGLE 0.2
+waitfor menu timeout 30
+mark menu
+shot shots/07-main-menu.png
+quit
+

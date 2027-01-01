@@ -329,6 +329,11 @@ int main() {
     CHECK_EQ(m.r64(ev + 8), 0xAull);              // FIFO order
     CHECK_EQ(m.r64(ev + 16), 0xBull);
     CHECK_EQ(m.r64(ev + 24), 0xCull);
+    // lv2 returns the event in r4..r7 too (a game that issues the syscall itself reads it there)
+    CHECK_EQ(x.c->r[4].u64, 0x1122334455667788ull);
+    CHECK_EQ(x.c->r[5].u64, 0xAull);
+    CHECK_EQ(x.c->r[6].u64, 0xBull);
+    CHECK_EQ(x.c->r[7].u64, 0xCull);
     const ea_t arr = t.alloc(64), cnt = t.alloc(4);
     CHECK_EQ(static_cast<u32>(t.sc(x, "sys_event_queue_tryreceive", q, arr, 2, cnt)), 0u);
     CHECK_EQ(m.r32(cnt), 1u);

@@ -1,0 +1,45 @@
+# Tales of Xillia (PS3, Europe, BLES01815): Quick Save from the field. Goes to the field (tox-eur-field.txt), walks through Student Services to the lobby's
+# reception counter (a view that differs from the start), then TRIANGLE menu > System > Quick Save. Run it first, then tox-eur-load.txt with the SAME --user-dir.
+# Verdict: the lobby was seen before the save (sig lobby), the route ends on exit code 0; the proof that the save worked is tox-eur-load.txt.
+# Run: ps3-run <PS3_GAME> --headless --user-dir <dir> --script this-file --exit-after 900
+include tox-eur-field.txt
+press SQUARE 0.3
+wait 2.5
+mark teachingmap
+shot shots/05-map-teaching-wing.png
+press CIRCLE 0.3
+wait 1.5
+stick 128 0 3
+stick 128 0 1
+stick 255 128 2
+stick 255 0 3
+wait 1
+mark lobby
+shot shots/06-lobby.png
+press SQUARE 0.3
+wait 2.5
+mark lobbymap
+shot shots/07-map-lobby.png
+press CIRCLE 0.3
+wait 1.5
+press TRIANGLE 0.2
+wait 2
+press DOWN 0.2
+wait 0.5
+press DOWN 0.2
+wait 0.5
+press DOWN 0.2
+wait 0.5
+press DOWN 0.2
+wait 0.5
+press DOWN 0.2
+wait 0.5
+press DOWN 0.2
+wait 1
+press CROSS 0.2
+wait 2
+shot shots/08-system.png
+press CROSS 0.2
+wait 3
+shot shots/09-quick-saved.png
+quit

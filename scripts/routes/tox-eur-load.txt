@@ -1,0 +1,23 @@
+# Tales of Xillia (PS3, Europe, BLES01815): Quick Load from the title. Start with the user dir tox-eur-save.txt used: the title shows a dialog
+# "New Game / Quick Load" (Quick Load highlighted); CROSS loads the Quick Save and the game resumes on the field where it was saved (Student Services
+# lobby, not the Teaching Wing corridor a new game starts in).
+# Verdict: after the load SQUARE opens the map, whose top text (area name, objective) and layout match the lobby map of the save run (sig lobbymap) and not
+# the Teaching Wing map (sig teachingmap): waitfor lobbymap, then waitfor !teachingmap, exit code 0. The sigs compare the lower right of the screen.
+# Run: ps3-run <PS3_GAME> --headless --user-dir <the dir of tox-eur-save.txt> --script this-file --exit-after 300
+sig titleload 2 000000000000000000000000000000000005050606050500000f111414110f000012162120171200000505050505050000000000000000000000000000000000
+sig lobbymap 4.9 09131006080301010b0e0b09110e0c060a0a0b12130c0b0a0b0b0c202416120c150f0e0f160c12100a0a0a0e1d1a1315172026201e2312180e0d16131b281b0d 2 2 8 8
+sig teachingmap 4.9 0811100507060102090d0f090d0e0b0708090c16130b08090a0a0c19200b090a0a0a0a16160a090a0b0908161413091415161e1c111b111915131e2411202211 2 2 8 8
+autoshot shots/auto 10
+waitfor titleload timeout 90
+mark titleload
+shot shots/01-title.png
+press CROSS 0.2
+wait 14
+shot shots/02-loaded.png
+press SQUARE 0.3
+wait 2.5
+shot shots/03-map.png
+waitfor lobbymap timeout 5
+waitfor !teachingmap timeout 5
+mark loadedmap
+quit

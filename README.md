@@ -6,7 +6,7 @@ Front end (SELF-derived ELF/PRX loader, PPC64 + VMX recompiler, SPU), run-time (
 
 Bring your own game: nothing derived from a game is stored in this repository, and no decryption code or key is either. The player supplies an already decrypted game (see `docs/INPUT.md`).
 
-Regions: Tales of Symphonia Chronicles USA and Europe (also the Europe + Graces f bundle) the Japanese Unisonant Pack's Symphonia, and Tales of Xillia Europe (boots to its Options screen; ATRAC, the SPURS task join calls and the other regions are open); how to prepare each is in `docs/INPUT.md`, what was run in `docs/WINDOWS.md`.
+Regions: Tales of Symphonia Chronicles USA and Europe (also the Europe + Graces f bundle) the Japanese Unisonant Pack's Symphonia, and Tales of Xillia Europe (plays its opening movie and answers the "Play as Jude?" choice of a new game and plays the first event with its subtitled dialogue, `scripts/routes/tox-eur-new-game-character.txt`; the other regions are untried); how to prepare each is in `docs/INPUT.md`, what was run in `docs/WINDOWS.md`.
 
 Status: loader, PPU front end and run-time in progress. See `CONTEXT.md` for the vocabulary and rules.
 
@@ -160,7 +160,7 @@ surfaceless EGL context. No GL header or loader library is needed: functions are
 
 **Fails loudly** (log + `abort()`, with the method, value or opcode named): unsupported surface or texture formats, VP CAL/RET/PSH/POP/BRA, unknown FP/VP opcodes, bad guest addresses,
 unknown primitive types, invalid FIFO words (reported and skipped), method numbers outside the NV tables. Known methods with a non-default value that are accepted but not
-emulated are logged once: multisampled surfaces (rendered with one sample), surface clip origin and window offset (not applied), depth bounds, polygon stipple, signed blend
+emulated are logged once: multisampled surfaces (rendered as two samples side by side), surface clip origin and window offset (not applied), depth bounds, polygon stipple, signed blend
 equations and convolution texture filters (nearest neighbours rendered), different front/back polygon modes, every method listed in the name table that has no implementation. Tiling and zcull regions are accepted and ignored.
 Occlusion queries return "visible"; zcull statistics return 0.
 
